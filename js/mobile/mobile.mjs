@@ -779,13 +779,13 @@ function renderSegmentsPanel() {
   if (copyPreviousAssetsButton) copyPreviousAssetsButton.addEventListener("click", () => {
     const source = activeSegment > 0 ? segments()[activeSegment - 1] : null;
     if (!source || !segment.groupId || String(source.groupId || "") !== String(segment.groupId || "")) {
-      feedback("只能复制同一分组内上一段的资产。", "error");
+      setSyncStatus("只能复制同一分组内上一段的资产。");
       return;
     }
     const sourceImages = Array.isArray(source.images) ? source.images.slice() : [];
     const sourceAudios = Array.isArray(source.audios) ? source.audios.slice() : [];
     if (sourceImages.length > 9 || sourceAudios.length > 3) {
-      feedback("上一段资产数量超过当前分段限制，未执行复制。", "error");
+      setSyncStatus("上一段资产数量超过当前分段限制，未执行复制。");
       return;
     }
     const hasExistingAssets = (segment.images || []).length > 0 || (segment.audios || []).length > 0;
@@ -794,7 +794,7 @@ function renderSegmentsPanel() {
     segment.audios = sourceAudios;
     scheduleSave();
     renderPanel();
-    feedback("已复制上一段的图片和音频资产。", "success");
+    setSyncStatus("已复制上一段的图片和音频资产。");
   });
   editorContent.querySelectorAll("[data-remove-segment-asset]").forEach(button=>button.addEventListener("click",()=>{
     const kind=button.dataset.removeSegmentAsset;
