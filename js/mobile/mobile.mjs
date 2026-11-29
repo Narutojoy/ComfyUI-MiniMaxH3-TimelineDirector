@@ -667,6 +667,9 @@ function renderSegmentPicker() {
 function renderSegmentsPanel() {
   const segment = selectedSegment();
   if (!segment) { editorContent.innerHTML = '<p class="mobile-empty">当前没有可编辑的分段。</p>'; return; }
+  const previousSegment = activeSegment > 0 ? segments()[activeSegment - 1] : null;
+  const canCopyPreviousAssets = !!previousSegment && !!segment.groupId &&
+    String(previousSegment.groupId || "") === String(segment.groupId || "");
   const groupOptions = ['<option value="">未分组</option>', ...groups().map(group=>`<option value="${escapeHTML(group.id)}" ${segment.groupId===group.id?"selected":""}>${escapeHTML(group.name)}</option>`)].join("");
   const duration = Math.max(5/24, (segment.endFrame-segment.startFrame)/24);
   editorContent.innerHTML = `
@@ -700,6 +703,7 @@ function renderSegmentsPanel() {
     </section>
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>本段素材引用</h3><span>图片最多 9 个 · 音频最多 3 个</span></div>
+      ${canCopyPreviousAssets ? '<button type="button" class="mobile-secondary full-width" id="copy-previous-segment-assets">复制上一段资产（图片 + 音频）</button>' : ""}
       <p class="mobile-hint">图片：${segment.images.length} 个　音频：${segment.audios.length} 个。可在此调整本段内的引用顺序。</p>
       <div class="mobile-assigned-list"><strong>图片顺序</strong>
         ${segment.images.map((id,index)=>{const asset=images().find(item=>String(item.id)===String(id));return asset?`<div class="mobile-assigned-row" data-sortable-segment-asset="images" data-index="${index}"><button type="button" class="mobile-drag-handle" aria-label="拖动调整图片顺序" title="按住拖动排序">⠿</button><span>Picture ${index+1} · ${escapeHTML(asset.name||asset.file)}</span><div class="mobile-order-actions"><button type="button" data-reorder-segment-asset="images" data-index="${index}" data-direction="up" ${index===0?"disabled":""}>↑</button><button type="button" data-reorder-segment-asset="images" data-index="${index}" data-direction="down" ${index===segment.images.length-1?"disabled":""}>↓</button><button type="button" class="mobile-icon-button" data-remove-segment-asset="images" data-asset-id="${escapeHTML(id)}" aria-label="从本段移除这张图片" title="从本段移除">×</button></div></div>`:"";}).join("")||'<p class="mobile-empty">本段尚未引用图片。</p>'}
@@ -771,6 +775,27 @@ function renderSegmentsPanel() {
     if(prompt)rememberedSegmentPromptScrollTop=prompt.scrollTop;
     activePanel="assets";renderPanel();
   }));
+  const copyPreviousAssetsButton = editorContent.querySelector("#copy-previous-segment-assets");
+  if (copyPreviousAssetsButton) copyPreviousAssetsButton.addEventListener("click", () => {
+    const source = activeSegment > 0 ? segments()[activeSegment - 1] : null;
+    if (!source || !segment.groupId || String(source.groupId || "") !== String(segment.groupId || "")) {
+      feedback("只能复制同一分组内上一段的资产。", "error");
+      return;
+    }
+    const sourceImages = Array.isArray(source.images) ? source.images.slice() : [];
+    const sourceAudios = Array.isArray(source.audios) ? source.audios.slice() : [];
+    if (sourceImages.length > 9 || sourceAudios.length > 3) {
+      feedback("上一段资产数量超过当前分段限制，未执行复制。", "error");
+      return;
+    }
+    const hasExistingAssets = (segment.images || []).length > 0 || (segment.audios || []).length > 0;
+    if (hasExistingAssets && !window.confirm("当前段已有素材。确定用上一段的图片和音频完全替换当前素材吗？")) return;
+    segment.images = sourceImages;
+    segment.audios = sourceAudios;
+    scheduleSave();
+    renderPanel();
+    feedback("已复制上一段的图片和音频资产。", "success");
+  });
   editorContent.querySelectorAll("[data-remove-segment-asset]").forEach(button=>button.addEventListener("click",()=>{
     const kind=button.dataset.removeSegmentAsset;
     const id=button.dataset.assetId;
