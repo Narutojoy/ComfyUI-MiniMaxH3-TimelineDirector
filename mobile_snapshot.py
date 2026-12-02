@@ -221,6 +221,8 @@ async def mobile_snapshot_get(request: web.Request) -> web.Response:
     return web.json_response({
         "node_uuid": session.node_uuid,
         "planner_node_id": record.get("planner_node_id"),
+        "execution_node_id": record.get("execution_node_id"),
+        "node_class_type": record.get("node_class_type"),
         "snapshot_revision": int(record.get("snapshot_revision", 0)),
         "updated_at": record.get("updated_at"),
         "snapshot": record,
