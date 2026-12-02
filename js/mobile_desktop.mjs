@@ -4,7 +4,7 @@ import { api } from "/scripts/api.js";
 
 const API_ROOT = "/minimax_h3_timeline/mobile";
 let snapshotUploadChain = Promise.resolve();
-async function uploadWorkflowSnapshot(token) {
+async function uploadWorkflowSnapshot(token, ui) {
   if (!token) throw new Error('缺少手机配对凭证，无法保存工作流快照');
   snapshotUploadChain = snapshotUploadChain.catch(() => {}).then(async () => {
     if (typeof app.graphToPrompt !== 'function') throw new Error('当前 ComfyUI 前端不支持 graphToPrompt()');
@@ -243,7 +243,7 @@ export function attachMobilePairing(ui) {
       }
       pendingRunRequest = requestId;
       try {
-        await uploadWorkflowSnapshot(token);
+        await uploadWorkflowSnapshot(token, ui);
         const accepted = await app.queuePrompt(0, 1);
         if (accepted === false && app.processingQueue === true) {
           // ComfyUI queuePrompt() adds the item to its internal queueItems
