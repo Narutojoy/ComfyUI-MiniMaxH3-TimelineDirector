@@ -373,7 +373,7 @@ export function attachMobilePairing(ui) {
       applyingRemote = false;
     }
     if (token) {
-      void uploadWorkflowSnapshot(token).catch(error => {
+      void uploadWorkflowSnapshot(token, ui).catch(error => {
         setStatus("导演台状态已同步，但工作流快照更新失败：" + String(error?.message || error));
       });
     }
@@ -679,7 +679,7 @@ export function attachMobilePairing(ui) {
       let snapshotSavedLabel = "";
       setStatus("正在生成并保存完整工作流快照…");
       try {
-        const snapshotResult = await uploadWorkflowSnapshot(token);
+        const snapshotResult = await uploadWorkflowSnapshot(token, ui);
         snapshotSavedLabel = " 工作流快照已保存 · 版本 " + snapshotResult.snapshot_revision + "。";
       } catch (snapshotError) {
         snapshotWarning = "（快照上传失败：" + String(snapshotError?.message || snapshotError) + "）";
