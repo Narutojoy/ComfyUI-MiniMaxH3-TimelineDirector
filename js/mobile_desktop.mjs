@@ -12,8 +12,17 @@ async function uploadWorkflowSnapshot(token) {
     const workflow = generated?.workflow;
     const output = generated?.output;
     if (!workflow || !output || typeof output !== 'object') throw new Error('ComfyUI 未返回完整 workflow/API prompt');
-    const plannerIds = Object.entries(output).filter(([, node]) => node?.class_type === 'MiniMaxH3TimelinePlanner').map(([id]) => String(id));
-    if (plannerIds.length !== 1) throw new Error(plannerIds.length ? '工作流中检测到多个 Timeline Planner，暂时无法自动确定对应节点' : 'API prompt 中没有找到 MiniMaxH3TimelinePlanner');
+    const currentUuid = nodeUuid(ui);
+    const pairedGraphNode = (workflow.nodes || []).find(node =>
+      node?.properties?.m3tdMobileUuid === currentUuid
+    );
+    if (!pairedGraphNode || pairedGraphNode.id == null) throw new Error('完整工作流中没有找到当前配对的 Director 节点');
+    const executionNodeId = String(pairedGraphNode.id);
+    const pairedApiNode = output[executionNodeId];
+    if (!pairedApiNode || !['MiniMaxH3TimelinePlanner', 'MiniMaxH3TimelineDirector'].includes(pairedApiNode.class_type)) {
+      throw new Error('API prompt 中没有找到与当前配对节点对应的 Director/Planner');
+    }
+    const plannerNodeId = pairedApiNode.class_type === 'MiniMaxH3TimelinePlanner' ? executionNodeId : null;
     const headers = { Authorization: 'Bearer ' + token };
     const currentResponse = await fetch(API_ROOT + '/snapshot', { method: 'GET', headers, cache: 'no-store' });
     const current = await currentResponse.json();
@@ -21,7 +30,7 @@ async function uploadWorkflowSnapshot(token) {
     const expectedRevision = Number(current.snapshot_revision) || 0;
     const response = await fetch(API_ROOT + '/snapshot', {
       method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expected_snapshot_revision: expectedRevision, planner_node_id: plannerIds[0], workflow, output }),
+      body: JSON.stringify({ expected_snapshot_revision: expectedRevision, execution_node_id: executionNodeId, planner_node_id: plannerNodeId, workflow, output }),
     });
     const result = await response.json();
     if (!response.ok) {
