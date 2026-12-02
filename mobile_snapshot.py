@@ -1,0 +1,221 @@
+"""Persistent workflow/API-prompt snapshots for the standalone mobile director."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import folder_paths
+from aiohttp import web
+
+from .mobile_sync import _get_session
+
+log = __import__("logging").getLogger("MiniMaxH3TimelineDirector.MobileSnapshot")
+
+MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
+_NODE_ID_RE = re.compile(r"^[0-9]{1,20}$")
+_locks: dict[str, asyncio.Lock] = {}
+
+
+def _snapshot_dir() -> Path:
+    # ComfyUI's user directory survives custom-node updates and is separate
+    # from the plugin source tree.
+    return Path(folder_paths.get_user_directory()) / "m3td_mobile_director" / "snapshots"
+
+
+def _snapshot_path(node_uuid: str) -> Path:
+    return _snapshot_dir() / (str(uuid.UUID(node_uuid)) + ".json")
+
+
+def _json_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _validate_snapshot(payload: Any, expected_uuid: str) -> tuple[dict[str, Any], dict[str, Any], str]:
+    if not isinstance(payload, dict):
+        raise ValueError("snapshot body must be a JSON object")
+    workflow = payload.get("workflow")
+    output = payload.get("output")
+    if not isinstance(workflow, dict) or not isinstance(output, dict):
+        raise ValueError("workflow and output must both be JSON objects")
+    if not isinstance(workflow.get("nodes"), list) or not workflow["nodes"]:
+        raise ValueError("workflow.nodes is missing or empty")
+    if not output:
+        raise ValueError("API prompt output is empty")
+
+    director_matches = []
+    for node in workflow["nodes"]:
+        if not isinstance(node, dict):
+            continue
+        properties = node.get("properties")
+        if isinstance(properties, dict) and str(properties.get("m3tdMobileUuid") or "") == expected_uuid:
+            director_matches.append(node)
+    if len(director_matches) != 1:
+        raise ValueError(
+            "snapshot must contain exactly one Director node with this pairing UUID "
+            f"(found {len(director_matches)})"
+        )
+
+    planner_ids = []
+    for node_id, node in output.items():
+        if not isinstance(node_id, str) or not _NODE_ID_RE.fullmatch(node_id):
+            raise ValueError("API prompt contains an invalid node ID")
+        if not isinstance(node, dict) or not isinstance(node.get("class_type"), str):
+            raise ValueError(f"API prompt node {node_id} is malformed")
+        if node["class_type"] == "MiniMaxH3TimelinePlanner":
+            planner_ids.append(node_id)
+    requested_planner = str(payload.get("planner_node_id") or "")
+    if requested_planner:
+        if requested_planner not in planner_ids:
+            raise ValueError("planner_node_id does not identify a Planner node in this API prompt")
+        planner_id = requested_planner
+    elif len(planner_ids) == 1:
+        planner_id = planner_ids[0]
+    elif not planner_ids:
+        raise ValueError("API prompt does not contain MiniMaxH3TimelinePlanner")
+    else:
+        raise ValueError(
+            "API prompt contains multiple Planner nodes; an explicit planner_node_id is required"
+        )
+
+    snapshot = {
+        "workflow": workflow,
+        "output": output,
+        "planner_node_id": planner_id,
+        "captured_at": time.time(),
+        "format": "comfyui-graph-to-prompt-v1",
+    }
+    if len(_json_bytes(snapshot)) > MAX_SNAPSHOT_BYTES:
+        raise ValueError("workflow snapshot exceeds the 64 MiB limit")
+    return workflow, output, planner_id
+
+
+async def _read_payload(request: web.Request) -> dict[str, Any]:
+    if request.content_length is not None and request.content_length > MAX_SNAPSHOT_BYTES:
+        raise web.HTTPRequestEntityTooLarge(max_size=MAX_SNAPSHOT_BYTES, actual_size=request.content_length)
+    raw = await request.read()
+    if len(raw) > MAX_SNAPSHOT_BYTES:
+        raise web.HTTPRequestEntityTooLarge(max_size=MAX_SNAPSHOT_BYTES, actual_size=len(raw))
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("request body must be valid JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("request body must be a JSON object")
+    return value
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=".snapshot-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+
+
+async def _get_snapshot_session(request: web.Request):
+    return await _get_session(request)
+
+
+@__import__("server").PromptServer.instance.routes.put("/minimax_h3_timeline/mobile/snapshot")
+async def mobile_snapshot_put(request: web.Request) -> web.Response:
+    try:
+        session = await _get_snapshot_session(request)
+        payload = await _read_payload(request)
+        expected = payload.get("expected_snapshot_revision")
+        if not isinstance(expected, int) or isinstance(expected, bool) or expected < 0:
+            raise ValueError("expected_snapshot_revision must be a non-negative integer")
+        workflow, output, planner_id = _validate_snapshot(payload, session.node_uuid)
+    except web.HTTPException:
+        raise
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    lock = _locks.setdefault(session.node_uuid, asyncio.Lock())
+    async with lock:
+        path = _snapshot_path(session.node_uuid)
+        current_revision = 0
+        if path.exists():
+            try:
+                existing = json.loads(path.read_text(encoding="utf-8"))
+                current_revision = int(existing.get("snapshot_revision", 0))
+            except Exception:
+                log.exception("Unable to read existing snapshot metadata for %s", session.node_uuid)
+                return web.json_response({"error": "stored_snapshot_corrupt"}, status=500)
+        if expected != current_revision:
+            return web.json_response({
+                "error": "snapshot_revision_conflict",
+                "snapshot_revision": current_revision,
+            }, status=409)
+
+        next_revision = current_revision + 1
+        record = {
+            "node_uuid": session.node_uuid,
+            "planner_node_id": planner_id,
+            "snapshot_revision": next_revision,
+            "updated_at": time.time(),
+            "workflow": workflow,
+            "output": output,
+            "format": "comfyui-graph-to-prompt-v1",
+        }
+        try:
+            _atomic_write(path, _json_bytes(record))
+        except Exception:
+            log.exception("Unable to persist workflow snapshot for %s", session.node_uuid)
+            return web.json_response({"error": "snapshot_persist_failed"}, status=500)
+
+    await __import__("mobile_sync")._broadcast(session, {
+        "type": "snapshot",
+        "snapshot_revision": next_revision,
+        "planner_node_id": planner_id,
+        "updated_at": record["updated_at"],
+    })
+    return web.json_response({
+        "ok": True,
+        "node_uuid": session.node_uuid,
+        "planner_node_id": planner_id,
+        "snapshot_revision": next_revision,
+        "updated_at": record["updated_at"],
+    })
+
+
+@__import__("server").PromptServer.instance.routes.get("/minimax_h3_timeline/mobile/snapshot")
+async def mobile_snapshot_get(request: web.Request) -> web.Response:
+    try:
+        session = await _get_snapshot_session(request)
+    except web.HTTPException:
+        raise
+    path = _snapshot_path(session.node_uuid)
+    if not path.exists():
+        return web.json_response({
+            "node_uuid": session.node_uuid,
+            "snapshot_revision": 0,
+            "snapshot": None,
+        })
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        log.exception("Unable to read workflow snapshot for %s", session.node_uuid)
+        return web.json_response({"error": "stored_snapshot_corrupt"}, status=500)
+    return web.json_response({
+        "node_uuid": session.node_uuid,
+        "planner_node_id": record.get("planner_node_id"),
+        "snapshot_revision": int(record.get("snapshot_revision", 0)),
+        "updated_at": record.get("updated_at"),
+        "snapshot": record,
+    })
