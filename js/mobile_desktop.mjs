@@ -173,6 +173,16 @@ export function attachMobilePairing(ui) {
   let token = "";
   try { token = localStorage.getItem(credentialKey()) || ""; } catch (_) {}
   let revision = 0;
+  let snapshotRefreshTimer = 0;
+  const scheduleSnapshotRefresh = () => {
+    clearTimeout(snapshotRefreshTimer);
+    snapshotRefreshTimer = setTimeout(() => {
+      snapshotRefreshTimer = 0;
+      if (token) void uploadWorkflowSnapshot(token, ui).catch(error => {
+        setStatus("导演台已同步，但工作流快照更新失败：" + String(error?.message || error));
+      });
+    }, 1200);
+  };
   let socket = null;
   let applyingRemote = false;
   let pendingTimer = 0;
@@ -223,6 +233,7 @@ export function attachMobilePairing(ui) {
         return;
       }
       try {
+        await uploadWorkflowSnapshot(token, ui);
         const executeCommand = app.extensionManager?.command?.execute;
         if (typeof executeCommand !== "function") throw new Error("ComfyUI 保存命令接口不可用");
         await executeCommand("Comfy.SaveWorkflow");
@@ -411,6 +422,7 @@ export function attachMobilePairing(ui) {
       localDirty = JSON.stringify(ui.state) !== submittedState;
       if (localDirty) localQueued = true;
       else setStatus("已同步到手机端 · 版本 " + revision);
+      scheduleSnapshotRefresh();
     } catch (error) {
       if (requestGeneration === connectionGeneration) {
         localDirty = true;
@@ -801,6 +813,8 @@ export function attachMobilePairing(ui) {
     ui.root.removeEventListener("DOMNodeRemoved", handleRootRemoved);
     clearTimeout(pendingTimer);
     pendingTimer = 0;
+    clearTimeout(snapshotRefreshTimer);
+    snapshotRefreshTimer = 0;
     localQueued = false;
     connectionGeneration += 1;
     clearTimeout(reconnectTimer);
