@@ -118,3 +118,15 @@ V2 将保存拆分为两个明确动作：
 - 不让笔记本浏览器继续作为运行/停止命令的必要中继。
 - 不在未验证原生保存兼容性前宣称服务端快照等同于 Ctrl+S。
 - 不修改 `stable/mobile-director-v1`、`feature/mobile-director-shell` 或 `release/mobile-director-v2-rc1`。
+
+## 11. 已核对的 ComfyUI 核心版本
+
+用户本机 `git rev-parse --short HEAD` 返回：`49b61c3c`。已读取该 commit 对应的官方 `Comfy-Org/ComfyUI` 源码，确认：
+
+- `PromptServer` 在初始化时创建 `self.prompt_queue = execution.PromptQueue(self)`。
+- 原生 `POST /prompt` 处理顺序包括 `trigger_on_prompt()`、节点替换、`execution.validate_prompt(prompt_id, prompt, partial_execution_targets)`、敏感 extra_data 拆分及任务入队。
+- 通过验证后，核心队列项为 `(number, prompt_id, prompt, extra_data, outputs_to_execute, sensitive)`，再交给 `self.prompt_queue.put(...)`。
+- `PromptQueue.put()` 会触发 `queue_updated()` 并通知执行线程。因此 V2 不应自行构造队列项直接写入 PromptQueue；Phase B 必须复用原生验证和入队路径，或抽取等价的核心调用封装。
+- `PromptQueue.get_current_queue_volatile()` 可用于读取运行中与待执行任务；`interrupt_if_running(prompt_id)` 提供按 prompt_id 精确中断的原生入口。
+
+本次源码核对只确认了后端队列契约，不代表 V2 已实现提交接口。完整 API prompt 快照仍需与 ComfyUI 前端生成结果严格对应；不得把普通 workflow JSON 或 Director 状态对象误当成 API prompt。
