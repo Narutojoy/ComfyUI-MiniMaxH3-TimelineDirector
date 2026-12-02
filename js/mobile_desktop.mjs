@@ -3,6 +3,36 @@ import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 
 const API_ROOT = "/minimax_h3_timeline/mobile";
+let snapshotUploadChain = Promise.resolve();
+async function uploadWorkflowSnapshot(token) {
+  if (!token) throw new Error('缺少手机配对凭证，无法保存工作流快照');
+  snapshotUploadChain = snapshotUploadChain.then(async () => {
+    if (typeof app.graphToPrompt !== 'function') throw new Error('当前 ComfyUI 前端不支持 graphToPrompt()');
+    const generated = await app.graphToPrompt();
+    const workflow = generated?.workflow;
+    const output = generated?.output;
+    if (!workflow || !output || typeof output !== 'object') throw new Error('ComfyUI 未返回完整 workflow/API prompt');
+    const plannerIds = Object.entries(output).filter(([, node]) => node?.class_type === 'MiniMaxH3TimelinePlanner').map(([id]) => String(id));
+    if (plannerIds.length !== 1) throw new Error(plannerIds.length ? '工作流中检测到多个 Timeline Planner，暂时无法自动确定对应节点' : 'API prompt 中没有找到 MiniMaxH3TimelinePlanner');
+    const headers = { Authorization: 'Bearer ' + token };
+    const currentResponse = await fetch(API_ROOT + '/snapshot', { method: 'GET', headers, cache: 'no-store' });
+    const current = await currentResponse.json();
+    if (!currentResponse.ok) throw new Error(current.error || ('读取快照版本失败 HTTP ' + currentResponse.status));
+    const expectedRevision = Number(current.snapshot_revision) || 0;
+    const response = await fetch(API_ROOT + '/snapshot', {
+      method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expected_snapshot_revision: expectedRevision, planner_node_id: plannerIds[0], workflow, output }),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 409) throw new Error('工作流快照版本冲突，请重新同步后再试');
+      throw new Error(result.error || ('上传快照失败 HTTP ' + response.status));
+    }
+    return result;
+  });
+  return snapshotUploadChain;
+}
+
 
 function makeUuid() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
