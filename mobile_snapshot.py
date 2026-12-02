@@ -39,70 +39,65 @@ def _json_bytes(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
-def _validate_snapshot(payload: Any, expected_uuid: str) -> tuple[dict[str, Any], dict[str, Any], str]:
+def _validate_snapshot(payload: Any, expected_uuid: str) -> tuple[dict[str, Any], dict[str, Any], str, str, str | None]:
     if not isinstance(payload, dict):
-        raise ValueError("snapshot body must be a JSON object")
-    workflow = payload.get("workflow")
-    output = payload.get("output")
+        raise ValueError('snapshot body must be a JSON object')
+    workflow = payload.get('workflow')
+    output = payload.get('output')
     if not isinstance(workflow, dict) or not isinstance(output, dict):
-        raise ValueError("workflow and output must both be JSON objects")
-    if not isinstance(workflow.get("nodes"), list) or not workflow["nodes"]:
-        raise ValueError("workflow.nodes is missing or empty")
+        raise ValueError('workflow and output must both be JSON objects')
+    if not isinstance(workflow.get('nodes'), list) or not workflow['nodes']:
+        raise ValueError('workflow.nodes is missing or empty')
     if not output:
-        raise ValueError("API prompt output is empty")
+        raise ValueError('API prompt output is empty')
 
-    director_matches = []
-    for node in workflow["nodes"]:
+    identity_matches = []
+    for node in workflow['nodes']:
         if not isinstance(node, dict):
             continue
-        properties = node.get("properties")
-        if isinstance(properties, dict) and str(properties.get("m3tdMobileUuid") or "") == expected_uuid:
-            director_matches.append(node)
-    if len(director_matches) != 1:
-        raise ValueError(
-            "snapshot must contain exactly one Director node with this pairing UUID "
-            f"(found {len(director_matches)})"
-        )
+        properties = node.get('properties')
+        if isinstance(properties, dict) and str(properties.get('m3tdMobileUuid') or '') == expected_uuid:
+            identity_matches.append(node)
+    if len(identity_matches) != 1:
+        raise ValueError('snapshot must contain exactly one Director node with this pairing UUID (found %d)' % len(identity_matches))
 
-    workflow_planner_ids = {
-        str(node.get("id"))
-        for node in workflow["nodes"]
-        if isinstance(node, dict) and node.get("type") == "MiniMaxH3TimelinePlanner" and node.get("id") is not None
-    }
-    planner_ids = []
+    identity_node = identity_matches[0]
+    execution_node_id = str(identity_node.get('id') or '')
+    if not _NODE_ID_RE.fullmatch(execution_node_id):
+        raise ValueError('paired Director node has an invalid workflow node ID')
+    api_node = output.get(execution_node_id)
+    if not isinstance(api_node, dict) or not isinstance(api_node.get('class_type'), str):
+        raise ValueError('paired Director node is missing from the API prompt graph')
+    node_class_type = str(api_node['class_type'])
+    if node_class_type not in {'MiniMaxH3TimelinePlanner', 'MiniMaxH3TimelineDirector'}:
+        raise ValueError('paired node is not a supported Timeline Director/Planner node')
+
     for node_id, node in output.items():
         if not isinstance(node_id, str) or not _NODE_ID_RE.fullmatch(node_id):
-            raise ValueError("API prompt contains an invalid node ID")
-        if not isinstance(node, dict) or not isinstance(node.get("class_type"), str):
-            raise ValueError(f"API prompt node {node_id} is malformed")
-        if node["class_type"] == "MiniMaxH3TimelinePlanner":
-            planner_ids.append(node_id)
-    planner_ids = [node_id for node_id in planner_ids if node_id in workflow_planner_ids]
-    requested_planner = str(payload.get("planner_node_id") or "")
-    if requested_planner:
-        if requested_planner not in planner_ids:
-            raise ValueError("planner_node_id does not identify a Planner node in this API prompt")
-        planner_id = requested_planner
-    elif len(planner_ids) == 1:
-        planner_id = planner_ids[0]
-    elif not planner_ids:
-        raise ValueError("API prompt does not contain MiniMaxH3TimelinePlanner")
-    else:
-        raise ValueError(
-            "API prompt contains multiple Planner nodes; an explicit planner_node_id is required"
-        )
+            raise ValueError('API prompt contains an invalid node ID')
+        if not isinstance(node, dict) or not isinstance(node.get('class_type'), str):
+            raise ValueError('API prompt node %s is malformed' % node_id)
+
+    requested_execution_id = str(payload.get('execution_node_id') or execution_node_id)
+    if requested_execution_id != execution_node_id:
+        raise ValueError('execution_node_id does not match the paired Director node')
+    planner_node_id = execution_node_id if node_class_type == 'MiniMaxH3TimelinePlanner' else None
+    requested_planner = str(payload.get('planner_node_id') or '')
+    if requested_planner and requested_planner != planner_node_id:
+        raise ValueError('planner_node_id does not match the paired Planner node')
 
     snapshot = {
-        "workflow": workflow,
-        "output": output,
-        "planner_node_id": planner_id,
-        "captured_at": time.time(),
-        "format": "comfyui-graph-to-prompt-v1",
+        'workflow': workflow,
+        'output': output,
+        'execution_node_id': execution_node_id,
+        'planner_node_id': planner_node_id,
+        'node_class_type': node_class_type,
+        'captured_at': time.time(),
+        'format': 'comfyui-graph-to-prompt-v1',
     }
     if len(_json_bytes(snapshot)) > MAX_SNAPSHOT_BYTES:
-        raise ValueError("workflow snapshot exceeds the 64 MiB limit")
-    return workflow, output, planner_id
-
+        raise ValueError('workflow snapshot exceeds the 64 MiB limit')
+    return workflow, output, execution_node_id, node_class_type, planner_node_id
 
 async def _read_payload(request: web.Request) -> dict[str, Any]:
     if request.content_length is not None and request.content_length > MAX_SNAPSHOT_BYTES:
@@ -148,7 +143,7 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
         expected = payload.get("expected_snapshot_revision")
         if not isinstance(expected, int) or isinstance(expected, bool) or expected < 0:
             raise ValueError("expected_snapshot_revision must be a non-negative integer")
-        workflow, output, planner_id = _validate_snapshot(payload, session.node_uuid)
+        workflow, output, execution_id, node_class_type, planner_id = _validate_snapshot(payload, session.node_uuid)
     except web.HTTPException:
         raise
     except ValueError as exc:
@@ -175,6 +170,8 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
         record = {
             "node_uuid": session.node_uuid,
             "planner_node_id": planner_id,
+            "execution_node_id": execution_id,
+            "node_class_type": node_class_type,
             "snapshot_revision": next_revision,
             "updated_at": time.time(),
             "workflow": workflow,
@@ -191,6 +188,7 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
         "type": "snapshot",
         "snapshot_revision": next_revision,
         "planner_node_id": planner_id,
+        "execution_node_id": execution_id,
         "updated_at": record["updated_at"],
     })
     return web.json_response({
