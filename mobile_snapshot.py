@@ -64,6 +64,11 @@ def _validate_snapshot(payload: Any, expected_uuid: str) -> tuple[dict[str, Any]
             f"(found {len(director_matches)})"
         )
 
+    workflow_planner_ids = {
+        str(node.get("id"))
+        for node in workflow["nodes"]
+        if isinstance(node, dict) and node.get("type") == "MiniMaxH3TimelinePlanner" and node.get("id") is not None
+    }
     planner_ids = []
     for node_id, node in output.items():
         if not isinstance(node_id, str) or not _NODE_ID_RE.fullmatch(node_id):
@@ -72,6 +77,7 @@ def _validate_snapshot(payload: Any, expected_uuid: str) -> tuple[dict[str, Any]
             raise ValueError(f"API prompt node {node_id} is malformed")
         if node["class_type"] == "MiniMaxH3TimelinePlanner":
             planner_ids.append(node_id)
+    planner_ids = [node_id for node_id in planner_ids if node_id in workflow_planner_ids]
     requested_planner = str(payload.get("planner_node_id") or "")
     if requested_planner:
         if requested_planner not in planner_ids:
