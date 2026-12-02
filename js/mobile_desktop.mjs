@@ -676,13 +676,18 @@ export function attachMobilePairing(ui) {
       try { localStorage.setItem(credentialKey(), token); } catch (_) {}
       revision = payload.revision;
       let snapshotWarning = "";
+      let snapshotSavedLabel = "";
       setStatus("正在生成并保存完整工作流快照…");
-      try { await uploadWorkflowSnapshot(token); }
-      catch (snapshotError) { snapshotWarning = "（快照上传失败：" + String(snapshotError?.message || snapshotError) + "）"; }
+      try {
+        const snapshotResult = await uploadWorkflowSnapshot(token);
+        snapshotSavedLabel = " 工作流快照已保存 · 版本 " + snapshotResult.snapshot_revision + "。";
+      } catch (snapshotError) {
+        snapshotWarning = "（快照上传失败：" + String(snapshotError?.message || snapshotError) + "）";
+      }
       codeBox.textContent = payload.code;
       currentPairCode = payload.code;
       renderPairQr();
-      setStatus("请用手机扫描二维码，或手动打开页面输入配对码。（3 分钟有效）" + snapshotWarning);
+      setStatus("请用手机扫描二维码，或手动打开页面输入配对码。（3 分钟有效）" + snapshotSavedLabel + snapshotWarning);
       localDirty = false;
       reconnectDelay = 1000;
       startRealtimeConnection();
