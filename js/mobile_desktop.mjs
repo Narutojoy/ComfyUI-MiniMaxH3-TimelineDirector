@@ -660,6 +660,8 @@ export function attachMobilePairing(ui) {
       token = payload.token;
       try { localStorage.setItem(credentialKey(), token); } catch (_) {}
       revision = payload.revision;
+      setStatus("正在生成并保存完整工作流快照…");
+      await uploadWorkflowSnapshot(token);
       codeBox.textContent = payload.code;
       currentPairCode = payload.code;
       renderPairQr();
