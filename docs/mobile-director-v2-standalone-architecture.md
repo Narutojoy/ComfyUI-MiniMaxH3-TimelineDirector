@@ -130,3 +130,17 @@ V2 将保存拆分为两个明确动作：
 - `PromptQueue.get_current_queue_volatile()` 可用于读取运行中与待执行任务；`interrupt_if_running(prompt_id)` 提供按 prompt_id 精确中断的原生入口。
 
 本次源码核对只确认了后端队列契约，不代表 V2 已实现提交接口。完整 API prompt 快照仍需与 ComfyUI 前端生成结果严格对应；不得把普通 workflow JSON 或 Director 状态对象误当成 API prompt。
+## 12. Phase A 首版实现记录（待本机验收）
+
+- 新增 `mobile_snapshot.py`：Bearer 会话授权的快照 GET/PUT 接口；按 `node_uuid` 保存到 `folder_paths.get_user_directory()/m3td_mobile_director/snapshots/`，采用临时文件 + `os.replace()` 原子写入。
+- 同时保存 ComfyUI 序列化 `workflow` 与 API 执行图 `output`，独立维护 `snapshot_revision`，并发版本冲突返回 HTTP 409。
+- 服务端验证配对 UUID 在 workflow 中唯一，并检查相同节点 ID 存在于 API prompt；兼容 `MiniMaxH3TimelinePlanner` 与 `MiniMaxH3TimelineDirector` 两种节点。
+- 桌面端调用 `app.graphToPrompt()`；配对时采集、手机状态同步到桌面后刷新、手机发起运行前再次刷新。桌面模块导入 URL 已升级缓存版本。
+- 已核对 ComfyUI commit `49b61c3c` 的 requirements 固定 `comfyui-frontend-package==1.57.6`，对应前端 tag 提供 `app.graphToPrompt()`，返回 `{ workflow, output }`。
+
+边界与待验收项：
+
+- 目前只是快照采集与持久化；运行仍走现有桌面浏览器中继，尚未实现手机独立提交任务。
+- 快照文件可跨 ComfyUI 重启和插件更新保留，但配对 session/token 仍在内存中；重启后需要重新配对才能访问快照。
+- 尚未在用户本机实测，需先确认序列化后的 UUID、节点 ID 与 API prompt 映射正确，再进入 Phase B。
+- 多个 Director 节点场景下，快照绑定 UUID 对应的具体节点，不假定整张图只有一个 Planner。
