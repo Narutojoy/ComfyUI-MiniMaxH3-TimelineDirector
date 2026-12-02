@@ -1,0 +1,120 @@
+# 移动导演台 V2：独立运行架构方案
+
+状态：设计阶段；本文件不代表任何运行代码已经实现。
+
+目标：ComfyUI 主力电脑保持运行时，手机可在笔记本浏览器关闭后继续编辑 Director 状态、提交工作流、停止任务并查看队列与分段进度。笔记本和手机始终是平等客户端，服务端是状态与执行事实的权威来源。
+
+## 1. 现状与源码结论
+
+- `mobile_sync.py` 已有配对会话、状态 revision、WebSocket 广播、命令转发、execution_status 与 queue_status 缓存。
+- 会话当前保存在进程内存；ComfyUI 重启会丢失配对。
+- 手机状态目前只是 Director UI 的状态对象，不是完整 ComfyUI workflow/API prompt。
+- `js/mobile_desktop.mjs` 是当前命令中继：通过 `app.queuePrompt(0, 1)` 运行、`Comfy.SaveWorkflow` 保存、`/interrupt` 停止，并每 1.5 秒轮询 `/queue`。
+- Python 采样链已经通过 `_send_timeline_segment_progress()` 产生真实分段进度，但当前使用 `PromptServer.send_sync()` 广播给浏览器，再由桌面脚本转发手机。
+- 配对使用持久化的 `m3tdMobileUuid`，而 Planner 执行进度使用 ComfyUI graph node `unique_id`。这是两个不同标识，V2 必须显式建立映射，不能混用。
+- Planner 节点的 `timeline_data` 是隐藏 UI 编辑数据的节点输入；完整执行还依赖整张 API prompt 图中的其他节点、连接和参数。
+
+## 2. V2 目标架构
+
+```
+手机浏览器 ───────┐
+                  ├── ComfyUI 后端 / Director Mobile Service
+笔记本浏览器 ─────┘       ├── 配对与权限
+                          ├── Director 状态与 revision
+                          ├── 完整 workflow/API prompt 快照
+                          ├── 任务提交、停止与队列状态
+                          └── 执行事件与分段进度广播
+                                      │
+                                      └── ComfyUI PromptQueue / 执行引擎
+```
+
+后端是唯一的任务状态与进度来源。浏览器只负责编辑、展示和可选的工作流结构编辑，不再充当手机命令的必要中继。
+
+## 3. 核心数据模型
+
+每个配对会话需要关联：
+
+- `node_uuid`：Director 节点持久化身份，用于配对。
+- `planner_node_id`：最近一次完整快照中 Planner 的 ComfyUI 节点 ID，用于将执行进度归属到对应会话。
+- `director_state`：当前手机/桌面导演台编辑状态及 revision。
+- `workflow_snapshot`：完整 ComfyUI API prompt 图，以及快照版本、来源、更新时间。
+- `active_prompt_id`、`queue_status`、`execution_status`：任务运行事实。
+- `snapshot_revision` 与 `director_revision` 分离，避免只改 Director 状态时误判整张工作流图已同步。
+
+快照必须由 ComfyUI 前端在工作流图可用时生成并上传。不能只保存 Director 状态来伪造完整工作流。
+
+## 4. 独立运行时的状态更新流程
+
+1. 笔记本连接 Director 时，前端生成完整 API prompt 图，并上传到后端；后端校验大小、结构、节点 ID 和关联的 `node_uuid`。
+2. 手机修改 Director 状态时，后端按 revision 做并发控制。
+3. 服务端将 Director 状态安全地写入快照中对应 Planner 节点的 `inputs.timeline_data`，并同步必要的尺寸/时长输入（必须先确认 UI 状态与节点 widget 的映射规则）。
+4. 手机点击运行时，服务端只允许使用已验证且 revision 一致的快照；将它提交给 ComfyUI 原生执行队列。
+5. 执行队列和进度事件由后端直接广播给同一会话的所有 WebSocket 客户端。
+6. 笔记本重新打开时，比较快照版本；如果浏览器图比服务端旧，提示恢复/更新，禁止静默覆盖。
+
+## 5. 进度与队列
+
+- 队列状态以 ComfyUI 后端队列为准，不再依赖桌面浏览器轮询 `/queue`。
+- ComfyUI 执行生命周期（开始、节点执行、成功、失败、中断）由后端监听/挂接。
+- 分段进度复用现有 Python `_send_timeline_segment_progress()` 的数据语义，但增加服务端会话路由：通过 `planner_node_id` 找到对应 `node_uuid`/session，直接更新 session.execution_status 并广播。
+- 多个 Director 会话同时运行时，必须按 prompt_id 和 planner_node_id 隔离，不能把一个任务的分段进度广播给其他会话。
+- WebSocket 重连后，ready 消息返回最新 revision、快照版本、队列和执行状态。
+
+## 6. 保存语义
+
+V2 将保存拆分为两个明确动作：
+
+- **保存 Director/工作流快照**：服务端持久化最新完整 API prompt 图及 Director 状态，可从手机触发。
+- **导出 ComfyUI 工作流文件**：由客户端提供 ComfyUI 原生工作流格式或下载 API prompt JSON。不能假设服务端调用浏览器的 `Comfy.SaveWorkflow` 与原生 UI 保存完全等价。
+
+第一版 MVP 优先提供可靠的 API prompt 快照导出/恢复；原生 workflow JSON 的双向转换作为独立兼容任务验证。
+
+## 7. 持久化与安全
+
+- 配对 token 仅保存哈希；所有快照和状态端点必须要求会话授权。
+- workflow 快照和任务命令必须限制体积、校验 JSON 结构、限制 prompt_id 和节点 ID 字段。
+- 持久化目录放在插件独立数据目录，采用临时文件 + 原子替换；避免 ComfyUI 重启导致配对/快照消失。
+- 默认不暴露额外公网端口；继续使用现有 ComfyUI 地址与 WireGuard/LAN 访问路径。
+- 对同一会话采用单写者/乐观锁：双端并发修改必须明确冲突，不允许后到的旧快照覆盖新状态。
+
+## 8. 分阶段实施与验收
+
+### Phase A：快照基础设施（先做）
+- 新增独立模块，不改桌面 Director 节点的现有编辑逻辑。
+- 增加上传、读取、更新、导出 workflow snapshot 的授权端点。
+- 为会话记录 node_uuid、planner_node_id、snapshot_revision。
+- 增加快照大小、结构、revision 和节点归属校验。
+- 验收：桌面配对后上传完整快照；关闭笔记本后手机仍能读取快照；ComfyUI 重启后快照仍存在。
+
+### Phase B：后端独立运行
+- 调研并针对当前支持的 ComfyUI 版本封装原生 PromptQueue 提交接口。
+- 复用 ComfyUI 的 prompt validation、execution lifecycle 和队列语义；禁止直接绕过验证写入内部队列。
+- 验收：笔记本关闭后，手机修改 Director 状态并提交任务；任务在主力电脑执行。
+
+### Phase C：服务端进度与双端同步
+- 将 execution lifecycle、queue 状态和现有分段进度直接路由到会话。
+- 验收：两端同时在线时进度一致；关闭笔记本后手机仍收到进度；重连后恢复最新状态。
+
+### Phase D：保存、恢复与冲突
+- 明确原生 workflow JSON 与 API prompt snapshot 的转换边界。
+- 实现导出/恢复、重启恢复、冲突提示和任务中修改保护。
+- 验收：重启 ComfyUI 后可恢复工作流快照；旧客户端无法覆盖新版本。
+
+## 9. MVP 验收场景
+
+1. 笔记本打开工作流并与手机配对。
+2. 笔记本将完整 API prompt 快照上传服务端。
+3. 笔记本关机。
+4. 手机修改第 3 段提示词并复制同组上一段图片/音频资产。
+5. 手机提交启用的 3 个分段。
+6. 手机持续看到后端队列、当前执行分段、完成/失败/中断状态。
+7. 笔记本重新打开后，能识别服务端有更新，不会静默覆盖。
+
+## 10. 明确不做的捷径
+
+- 不把手机状态 JSON 当成完整工作流。
+- 不把 `PromptServer.send_sync()` 当作手机进度的唯一通道。
+- 不绕过 ComfyUI prompt validation。
+- 不让笔记本浏览器继续作为运行/停止命令的必要中继。
+- 不在未验证原生保存兼容性前宣称服务端快照等同于 Ctrl+S。
+- 不修改 `stable/mobile-director-v1`、`feature/mobile-director-shell` 或 `release/mobile-director-v2-rc1`。
