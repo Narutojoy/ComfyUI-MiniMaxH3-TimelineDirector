@@ -363,6 +363,11 @@ export function attachMobilePairing(ui) {
     } finally {
       applyingRemote = false;
     }
+    if (token) {
+      void uploadWorkflowSnapshot(token).catch(error => {
+        setStatus("导演台状态已同步，但工作流快照更新失败：" + String(error?.message || error));
+      });
+    }
   };
   const pushLocal = async () => {
     if (!token || !socket || socket.readyState !== WebSocket.OPEN || conflict || applyingRemote) return;
