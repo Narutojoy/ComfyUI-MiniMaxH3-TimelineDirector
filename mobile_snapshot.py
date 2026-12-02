@@ -195,6 +195,7 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
         "ok": True,
         "node_uuid": session.node_uuid,
         "planner_node_id": planner_id,
+        "execution_node_id": execution_id,
         "snapshot_revision": next_revision,
         "updated_at": record["updated_at"],
     })
