@@ -234,6 +234,7 @@ export function attachMobilePairing(ui) {
       }
       pendingRunRequest = requestId;
       try {
+        await uploadWorkflowSnapshot(token);
         const accepted = await app.queuePrompt(0, 1);
         if (accepted === false && app.processingQueue === true) {
           // ComfyUI queuePrompt() adds the item to its internal queueItems
@@ -660,12 +661,14 @@ export function attachMobilePairing(ui) {
       token = payload.token;
       try { localStorage.setItem(credentialKey(), token); } catch (_) {}
       revision = payload.revision;
+      let snapshotWarning = "";
       setStatus("正在生成并保存完整工作流快照…");
-      await uploadWorkflowSnapshot(token);
+      try { await uploadWorkflowSnapshot(token); }
+      catch (snapshotError) { snapshotWarning = "（快照上传失败：" + String(snapshotError?.message || snapshotError) + "）"; }
       codeBox.textContent = payload.code;
       currentPairCode = payload.code;
       renderPairQr();
-      setStatus("请用手机扫描二维码，或手动打开页面输入配对码。（3 分钟有效）");
+      setStatus("请用手机扫描二维码，或手动打开页面输入配对码。（3 分钟有效）" + snapshotWarning);
       localDirty = false;
       reconnectDelay = 1000;
       startRealtimeConnection();
