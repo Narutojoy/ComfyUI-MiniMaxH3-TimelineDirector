@@ -13,7 +13,9 @@ from typing import Any
 
 import folder_paths
 from aiohttp import web
+from server import PromptServer
 
+from . import mobile_sync as _mobile_sync
 from .mobile_sync import _get_session
 
 log = __import__("logging").getLogger("MiniMaxH3TimelineDirector.MobileSnapshot")
@@ -132,7 +134,7 @@ async def _get_snapshot_session(request: web.Request):
     return await _get_session(request)
 
 
-@__import__("server").PromptServer.instance.routes.put("/minimax_h3_timeline/mobile/snapshot")
+@PromptServer.instance.routes.put("/minimax_h3_timeline/mobile/snapshot")
 async def mobile_snapshot_put(request: web.Request) -> web.Response:
     try:
         session = await _get_snapshot_session(request)
@@ -179,7 +181,7 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
             log.exception("Unable to persist workflow snapshot for %s", session.node_uuid)
             return web.json_response({"error": "snapshot_persist_failed"}, status=500)
 
-    await __import__("mobile_sync")._broadcast(session, {
+    await _mobile_sync._broadcast(session, {
         "type": "snapshot",
         "snapshot_revision": next_revision,
         "planner_node_id": planner_id,
@@ -194,7 +196,7 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
     })
 
 
-@__import__("server").PromptServer.instance.routes.get("/minimax_h3_timeline/mobile/snapshot")
+@PromptServer.instance.routes.get("/minimax_h3_timeline/mobile/snapshot")
 async def mobile_snapshot_get(request: web.Request) -> web.Response:
     try:
         session = await _get_snapshot_session(request)
