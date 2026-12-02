@@ -6,7 +6,7 @@ const API_ROOT = "/minimax_h3_timeline/mobile";
 let snapshotUploadChain = Promise.resolve();
 async function uploadWorkflowSnapshot(token) {
   if (!token) throw new Error('缺少手机配对凭证，无法保存工作流快照');
-  snapshotUploadChain = snapshotUploadChain.then(async () => {
+  snapshotUploadChain = snapshotUploadChain.catch(() => {}).then(async () => {
     if (typeof app.graphToPrompt !== 'function') throw new Error('当前 ComfyUI 前端不支持 graphToPrompt()');
     const generated = await app.graphToPrompt();
     const workflow = generated?.workflow;
