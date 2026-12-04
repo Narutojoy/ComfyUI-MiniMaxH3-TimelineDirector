@@ -253,13 +253,13 @@ def _workflow_with_mobile_state(record: dict[str, Any], session) -> dict[str, An
             if not isinstance(input_item, dict):
                 continue
             widget = input_item.get("widget")
-            name = (
-                str(widget.get("name") or input_item.get("name") or "")
-                if isinstance(widget, dict)
-                else str(input_item.get("name") or "")
-            )
-            if name:
-                widget_names.append(name)
+            # Only legacy widget descriptors map 1:1 to widgets_values. Plain
+            # socket names also include force_input connections and would shift
+            # the widget-array indices on io.Schema nodes.
+            if isinstance(widget, dict):
+                name = str(widget.get("name") or input_item.get("name") or "")
+                if name:
+                    widget_names.append(name)
 
         timeline_index = widget_names.index("timeline_data") if "timeline_data" in widget_names else None
         duration_index = widget_names.index("generation_seconds") if "generation_seconds" in widget_names else None
