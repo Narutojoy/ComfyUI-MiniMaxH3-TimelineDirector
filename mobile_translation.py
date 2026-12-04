@@ -283,22 +283,22 @@ async def translation_translate(request: web.Request) -> web.Response:
                         translated_items = await _google_translate(client, google_key, texts)
                         provider_used = "Google"
                     except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as exc:
-                        failures.append("Google: " + str(exc))
-                        log.warning("Google Translation failed; trying Baidu fallback: %s", exc)
+                        failures.append("Google request failed (" + type(exc).__name__ + ")")
+                        log.warning("Google Translation failed; trying Baidu fallback (%s)", type(exc).__name__)
                 if translated_items is None and baidu_app_id and baidu_secret:
                     try:
                         translated_items = await _baidu_translate(client, baidu_app_id, baidu_secret, texts)
                         provider_used = "Baidu"
                     except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as exc:
-                        failures.append("Baidu: " + str(exc))
-                        log.warning("Baidu Translation failed: %s", exc)
+                        failures.append("Baidu request failed (" + type(exc).__name__ + ")")
+                        log.warning("Baidu Translation failed (%s)", type(exc).__name__)
                 if translated_items is None and deepl_key:
                     try:
                         translated_items = await _deepl_translate(client, deepl_key, texts)
                         provider_used = "DeepL"
                     except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as exc:
-                        failures.append("DeepL: " + str(exc))
-                        log.warning("DeepL legacy fallback failed: %s", exc)
+                        failures.append("DeepL request failed (" + type(exc).__name__ + ")")
+                        log.warning("DeepL legacy fallback failed (%s)", type(exc).__name__)
                 if translated_items is None:
                     return web.json_response({"error": "translation_providers_failed", "details": failures[-3:]}, status=502)
 
