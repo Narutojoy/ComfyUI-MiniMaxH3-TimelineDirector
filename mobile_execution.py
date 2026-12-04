@@ -95,11 +95,13 @@ def _build_prompt_from_snapshot(session, expected_snapshot_revision: int) -> tup
     # payload. Apply it to a private copy of the saved API graph so the phone
     # can run without a browser relay and without mutating the stored snapshot.
     state = _valid_state(session.state)
+    execution_state = copy.deepcopy(state)
+    execution_state["_m3td_mobile_node_uuid"] = session.node_uuid
     prompt = copy.deepcopy(output)
     prompt_node = prompt[execution_node_id]
     prompt_inputs = prompt_node["inputs"]
     prompt_inputs["timeline_data"] = json.dumps(
-        state, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        execution_state, ensure_ascii=False, separators=(",", ":"), allow_nan=False
     )
     selection = state.get("selection")
     if isinstance(selection, dict):
