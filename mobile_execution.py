@@ -8,11 +8,12 @@ import time
 import uuid
 from typing import Any
 
+import asyncio
 from aiohttp import web
 import execution
 from server import PromptServer
 
-from .mobile_snapshot import _snapshot_path
+from .mobile_snapshot import _locks as _snapshot_locks, _snapshot_path
 from .mobile_sync import _broadcast, _get_session, _lock, _valid_state
 
 log = logging.getLogger("MiniMaxH3TimelineDirector.MobileExecution")
@@ -130,8 +131,6 @@ async def mobile_run(request: web.Request) -> web.Response:
                 "revision": session.revision,
                 "state": session.state,
             }, status=409)
-        if session.execution_status.get("status") == "running":
-            return web.json_response({"error": "workflow_busy"}, status=409)
         prompt, snapshot = _build_prompt_from_snapshot(session, expected_snapshot_revision)
     except web.HTTPException:
         raise
@@ -173,31 +172,39 @@ async def mobile_run(request: web.Request) -> web.Response:
         if key in extra_data:
             sensitive[key] = extra_data.pop(key)
 
-    async with _lock:
-        if expected_revision != session.revision:
-            return web.json_response({
-                "error": "revision_conflict",
+    snapshot_lock = _snapshot_locks.setdefault(session.node_uuid, asyncio.Lock())
+    async with snapshot_lock:
+        try:
+            latest_snapshot = json.loads(_snapshot_path(session.node_uuid).read_text(encoding="utf-8"))
+        except Exception:
+            return web.json_response({"error": "stored_snapshot_unavailable"}, status=409)
+        if latest_snapshot.get("snapshot_revision") != expected_snapshot_revision:
+            return web.json_response({"error": "snapshot_revision_conflict"}, status=409)
+        async with _lock:
+            if expected_revision != session.revision:
+                return web.json_response({
+                    "error": "revision_conflict",
+                    "revision": session.revision,
+                    "state": session.state,
+                }, status=409)
+            if request_id in session.run_requests:
+                existing_prompt_id = session.run_requests[request_id]
+                return web.json_response({"ok": True, "status": "already_queued", "prompt_id": existing_prompt_id, "revision": session.revision})
+            number = prompt_server.number
+            prompt_server.number += 1
+            prompt_server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], sensitive))
+            session.prompt_ids.add(prompt_id)
+            session.run_requests[request_id] = prompt_id
+            if len(session.run_requests) > 128:
+                session.run_requests.pop(next(iter(session.run_requests)))
+            session.active_prompt_id = prompt_id
+            session.execution_status = {
+                "type": "execution_status",
+                "status": "queued",
+                "prompt_id": prompt_id,
+                "snapshot_revision": snapshot["snapshot_revision"],
                 "revision": session.revision,
-                "state": session.state,
-            }, status=409)
-        if request_id in session.run_requests:
-            existing_prompt_id = session.run_requests[request_id]
-            return web.json_response({"ok": True, "status": "already_queued", "prompt_id": existing_prompt_id, "revision": session.revision})
-        number = prompt_server.number
-        prompt_server.number += 1
-        prompt_server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], sensitive))
-        session.prompt_ids.add(prompt_id)
-        session.run_requests[request_id] = prompt_id
-        if len(session.run_requests) > 128:
-            session.run_requests.pop(next(iter(session.run_requests)))
-        session.active_prompt_id = prompt_id
-        session.execution_status = {
-            "type": "execution_status",
-            "status": "queued",
-            "prompt_id": prompt_id,
-            "snapshot_revision": snapshot["snapshot_revision"],
-            "revision": session.revision,
-        }
+            }
     await _broadcast(session, session.execution_status)
     await _publish_queue(session, prompt_server)
     return web.json_response({
