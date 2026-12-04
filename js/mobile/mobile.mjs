@@ -160,14 +160,26 @@ async function requestWorkflowSave() {
   if (!sessionToken || pendingCommandId || workflowExportInFlight || mobileRunQueue.length || runDispatchInFlight) return;
   workflowExportInFlight = true;
   if (saveWorkflowButton) saveWorkflowButton.disabled = true;
-  setRunStatus("正在保存原工作流", "正在同步手机端修改，并请求 ComfyUI 保存当前打开的工作流；原文件名保持不变…");
+  setRunStatus("正在保存原工作流", "正在同步手机端修改，并由 ComfyUI 服务端覆盖原工作流文件…");
   try {
     await flushStateBeforeCommand();
-    // The desktop ComfyUI workflow manager knows the active workflow's real
-    // path and filename. Let its native Save command persist the updated graph
-    // instead of writing a UUID-named duplicate into userdata/workflows.
-    sendRunCommand("save_request");
-    setRunStatus("正在等待保存", "电脑端正在使用 ComfyUI 原生保存命令更新当前工作流文件…");
+    const response = await fetch(API_ROOT + "/workflow/save", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + sessionToken },
+      cache: "no-store",
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      const messages = {
+        workflow_snapshot_missing: "还没有可保存的完整工作流快照，请先在电脑端打开工作流并完成配对。",
+        original_workflow_file_not_found: "找不到最初打开的工作流文件。请在电脑端重新打开原工作流并重新配对。",
+        workflow_path_missing_or_invalid: "没有登记原工作流文件路径，请在电脑端重新配对后再保存。",
+        workflow_path_must_be_inside_workflows: "保存目标不在 ComfyUI 工作流目录内，已阻止写入。",
+        workflow_path_must_be_json: "原工作流路径不是 JSON 文件，已阻止写入。",
+      };
+      throw new Error(result.message || messages[result.error] || result.error || ("保存失败 HTTP " + response.status));
+    }
+    setRunStatus("保存成功", "已覆盖原工作流文件：" + String(result.saved_to || "workflows") + "。原文件名保持不变。");
   } catch (error) {
     setRunStatus("保存失败", error.message);
   } finally {
