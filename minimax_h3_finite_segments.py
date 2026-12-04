@@ -74,6 +74,7 @@ def _send_timeline_segment_progress(finite, index, status, error=None):
         enabled_segment_index = None
     payload = {
         "node_id": node_id,
+        "node_uuid": str(source_plan.get("director_node_uuid") or ""),
         "segment_index": original_segment_index,
         "status": str(status),
         "segment_count": int(source_plan.get("segment_count") or finite.get("segment_count") or 0),
