@@ -169,7 +169,13 @@ const SEMANTIC_DICTIONARY = [
   { en: "burgundy", zh: ["酒红", "酒红色"], weight: 1, group: "props" },
   { en: "workshop", zh: ["维修店", "工作室", "工坊"], weight: 3, group: "scene" },
   { en: "repair shop", zh: ["维修店", "修理店"], weight: 3, group: "scene" },
-  { en: "restaurant", zh: ["饭店", "餐馆", "餐厅"], weight: 3, group: "scene" },
+  { en: "restaurant", zh: ["饭店", "餐馆", "餐厅", "农家乐", "乡村餐厅"], weight: 3, group: "scene" },
+  { en: "farmhouse", zh: ["农家乐", "农家院", "农庄", "乡村餐厅", "农家乐外景"], weight: 3, group: "scene" },
+  { en: "countryside", zh: ["乡村", "乡间", "农村", "田园"], weight: 1.5, group: "scene" },
+  { en: "exterior", zh: ["外景", "室外", "外观"], weight: 2, group: "scene" },
+  { en: "rustic", zh: ["乡村", "田园", "农家"], weight: 1, group: "scene" },
+  { en: "wooden", zh: ["木制", "木质", "木屋", "木头"], weight: 0.5, group: "scene" },
+  { en: "path", zh: ["小路", "乡间小路", "道路", "路径"], weight: 1, group: "scene" },
   { en: "warehouse", zh: ["仓库"], weight: 3, group: "scene" },
   { en: "driving school", zh: ["驾校"], weight: 3, group: "scene" },
   { en: "school", zh: ["学校", "驾校"], weight: 2, group: "scene" },
@@ -298,8 +304,15 @@ export function buildAssetMatchReport(prompt, images, audios, translations = {})
     const pool = pools[ref.kind] || [];
     const identityText = ref.identity || "";
     const referenceText = [ref.identity, ref.description].filter(Boolean).join(" ");
+    // Match the explicit identity first, but do not discard the description when
+    // the identity is an English label that has no direct asset alias.
     const exact = pool
-      .map(item => ({ ...item, match: scoreOne(identityText || referenceText, item.asset) }))
+      .map(item => {
+        const identityMatch = scoreOne(identityText, item.asset);
+        const descriptionMatch = identityMatch ? null : scoreOne(ref.description, item.asset);
+        const combinedMatch = identityMatch || descriptionMatch ? null : scoreOne(referenceText, item.asset);
+        return { ...item, match: identityMatch || descriptionMatch || combinedMatch };
+      })
       .filter(item => item.match)
       .sort((a, b) => b.match.score - a.match.score)[0];
     if (exact) {
@@ -308,7 +321,7 @@ export function buildAssetMatchReport(prompt, images, audios, translations = {})
       continue;
     }
 
-    const fuzzyInput = identityText || referenceText;
+    const fuzzyInput = referenceText || identityText;
     const fuzzyCandidates = pool
       .map(item => ({ ...item, match: fuzzyScore(fuzzyInput, item.asset) }))
       .filter(item => item.match && item.match.confidence >= (item.match.isCjk ? 0.30 : 0.38))
