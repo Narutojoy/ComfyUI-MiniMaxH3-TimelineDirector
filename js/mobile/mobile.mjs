@@ -824,7 +824,7 @@ function renderMobileAssetMatchPanel(segment) {
   const report = buildAssetMatchReport(String(segment?.prompt || ""), images(), audios());
   const matches = [...report.matches, ...(report.suggestions || [])].sort((a,b)=>(a.reference?.index??a.match?.index??0)-(b.reference?.index??b.match?.index??0));
   const statusSummary = report.references.length
-    ? \`引用核对：\${report.matches.length} 已匹配 · \${report.references.filter(item=>item.status==="suggested").length} 有疑似候选 · \${report.missing.length} 未找到\`
+    ? `引用核对：${report.matches.length} 已匹配 · ${report.references.filter(item=>item.status==="suggested").length} 有疑似候选 · ${report.missing.length} 未找到`
     : "按提示词中的关键词推荐素材";
   if (!matches.length) return `
     <section class="mobile-card">
