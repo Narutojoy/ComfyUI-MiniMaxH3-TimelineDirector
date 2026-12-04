@@ -136,7 +136,7 @@ async function loadPersistentAssetAliases(token = sessionToken) {
 }
 
 async function persistAssetAliases(token = sessionToken) {
-  if (!token || !currentState) return;
+  if (!token || !currentState) throw new Error("手机端连接已失效，请重新连接后保存匹配词");
   const assets = {};
   for (const [kind, list] of [["images", images()], ["audios", audios()]]) {
     for (const asset of list) {
