@@ -1,5 +1,5 @@
 import { createWindows, setWindowContributionDuration, applyGlobalOverlapFrames, editWindow } from "../segment_windows.mjs";
-import { buildAssetMatchReport } from "../asset_matcher.mjs?v=20261204-15";
+import { buildAssetMatchReport } from "../asset_matcher.mjs?v=20261204-16";
 
 const helpDialog = document.querySelector("#connect-dialog");
 const pairInput = document.querySelector("#pair-code");
@@ -836,14 +836,14 @@ function renderMobileAssetMatchPanel(segment) {
   return `
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配推荐（${matches.length}）</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
-      <p class="mobile-hint">${statusSummary}。按提示词中的引用顺序排列。对疑似候选点击「确认对应关系并记住」，以后相同英文身份会优先匹配该素材。</p>
+      <p class="mobile-hint">${statusSummary}。按提示词中的引用顺序排列。对疑似或词义候选点击「确认对应关系并记住」，以后相同英文身份会优先匹配该素材。</p>
       <p class="mobile-hint" id="mobile-match-learn-status" role="status" aria-live="polite"></p>
       ${report.missing.length?`<div class="mobile-match-missing"><strong>未找到对应素材</strong>${report.missing.map(item=>`<div>⚠ ${escapeHTML(item.label)}：${escapeHTML(item.reason)}</div>`).join("")}</div>`:""}
       ${matches.map(item=>{
         const asset=item.asset,id=String(asset.id),checked=mobileMatchSelection.has(id);
         const label=item.kind==="images"?"图片 · "+(asset.group==="props"?"道具":asset.group==="scene"?"场景":"人物"):"音频 · 参考音频";
         return `<div class="mobile-match-row">${item.kind==="images"?`<img src="${escapeHTML(mediaURL(asset.file))}" alt="">`:'<span class="mobile-audio-symbol">♫</span>'}
-          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${escapeHTML(item.reference?.label || label)} · ${item.match.method === "fuzzy" ? "疑似匹配 " + Math.round(item.match.confidence * 100) + "% · " : "精确匹配 · "}候选词：${escapeHTML(item.match.term)}</small>
+          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${escapeHTML(item.reference?.label || label)} · ${item.match.method === "semantic" ? "词义候选 " + Math.round(item.match.confidence * 100) + "% · 命中：" : item.match.method === "fuzzy" ? "疑似匹配 " + Math.round(item.match.confidence * 100) + "% · " : "精确匹配 · "}候选词：${escapeHTML(item.match.term)}</small>
           ${(item.match.method === "fuzzy" || item.match.method === "semantic") && item.reference?.identity ? `<button type="button" class="mobile-secondary" data-confirm-mobile-alias="${escapeHTML(id)}" data-alias-kind="${item.kind}" data-alias-value="${escapeHTML(item.reference.identity)}">确认对应关系并记住</button>` : ""}
           </span>
           <input type="checkbox" data-mobile-match-choice="${escapeHTML(id)}" ${checked?"checked":""}>
