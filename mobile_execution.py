@@ -32,7 +32,11 @@ def _register_sampler_nodes(prompt_id: str, prompt: dict[str, Any]) -> None:
         if not isinstance(node, dict):
             continue
         class_type = node.get("class_type")
-        if not isinstance(class_type, str) or "sampler" not in class_type.lower():
+        if not isinstance(class_type, str):
+            continue
+        # Count only nodes that perform sampling. Do not include sampler
+        # selector/helper nodes whose names also contain "sampler".
+        if class_type not in {"KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"}:
             continue
         inputs = node.get("inputs")
         steps = inputs.get("steps") if isinstance(inputs, dict) else None
@@ -60,13 +64,19 @@ class _MobileSamplerProgressHandler(ProgressHandler):
         super().__init__("m3td_mobile_sampler")
 
     def start_handler(self, node_id, state, prompt_id):
-        _route_sampler_progress(prompt_id, node_id, 0, state.get("max", 1), "running")
+        # The start callback may not contain a valid step maximum yet.
+        # Preseeded graph totals are authoritative; the first update callback
+        # will move the progress bar. Avoid replacing a known total with 1
+        # and producing a misleading initial percentage.
 
     def update_handler(self, node_id, value, max_value, state, prompt_id, image=None):
         _route_sampler_progress(prompt_id, node_id, value, max_value, "running")
 
     def finish_handler(self, node_id, state, prompt_id):
-        _route_sampler_progress(prompt_id, node_id, state.get("max", 1), state.get("max", 1), "finished")
+        node_key = str(node_id)
+        known = _sampler_values_by_prompt.get(str(prompt_id), {}).get(node_key)
+        maximum = known[1] if known and known[1] > 0 else state.get("max", 1)
+        _route_sampler_progress(prompt_id, node_id, maximum, maximum, "finished")
 
 
 def _deliver_sampler_progress(prompt_id: str, node_id: str, value: float, max_value: float, phase: str) -> None:
@@ -89,7 +99,12 @@ def _deliver_sampler_progress(prompt_id: str, node_id: str, value: float, max_va
     # Combine sampler nodes as one weighted sequence. A 6-step sampler
     # followed by a 2-step sampler reports 2/8 ... 8/8 without resetting.
     values = _sampler_values_by_prompt.setdefault(prompt_id, {})
-    values[node_key] = (max(0.0, min(value, max_value)), max_value)
+    previous = values.get(node_key)
+    # Keep a graph-derived maximum when available. Progress callbacks can
+    # expose transient/local maxima that differ from the node's configured
+    # step count; replacing the preseeded maximum causes false jumps.
+    effective_max = previous[1] if previous and previous[1] > 0 else max_value
+    values[node_key] = (max(0.0, min(value, effective_max)), effective_max)
     total_max = sum(item[1] for item in values.values())
     total_value = sum(item[0] for item in values.values())
     if not (total_max > 0):
