@@ -8,6 +8,16 @@ async function uploadWorkflowSnapshot(token, ui) {
   if (!token) throw new Error('缺少手机配对凭证，无法保存工作流快照');
   snapshotUploadChain = snapshotUploadChain.catch(() => {}).then(async () => {
     if (typeof app.graphToPrompt !== 'function') throw new Error('当前 ComfyUI 前端不支持 graphToPrompt()');
+    const activeWorkflow = app.extensionManager?.workflow?.activeWorkflow;
+    const workflowPath = typeof activeWorkflow?.path === "string" ? activeWorkflow.path : "";
+    const workflowParts = workflowPath.split("/");
+    if (activeWorkflow?.isTemporary === true ||
+        !workflowPath.startsWith("workflows/") ||
+        !workflowPath.toLowerCase().endsWith(".json") ||
+        workflowPath.includes("\\") ||
+        workflowParts.some(part => !part || part === "." || part === "..")) {
+      throw new Error("当前工作流尚未保存为 ComfyUI 工作流文件，或无法识别原文件路径。请先在电脑端保存一次，再重新配对。");
+    }
     const generated = await app.graphToPrompt();
     const workflow = generated?.workflow;
     const output = generated?.output;
@@ -30,7 +40,7 @@ async function uploadWorkflowSnapshot(token, ui) {
     const expectedRevision = Number(current.snapshot_revision) || 0;
     const response = await fetch(API_ROOT + '/snapshot', {
       method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expected_snapshot_revision: expectedRevision, execution_node_id: executionNodeId, planner_node_id: plannerNodeId, workflow, output }),
+      body: JSON.stringify({ expected_snapshot_revision: expectedRevision, workflow_path: workflowPath, execution_node_id: executionNodeId, planner_node_id: plannerNodeId, workflow, output }),
     });
     const result = await response.json();
     if (!response.ok) {
