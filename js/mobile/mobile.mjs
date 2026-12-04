@@ -823,6 +823,9 @@ function renderMobileAssetMatchPanel(segment) {
   if (!mobileMatchOpen) return "";
   const report = buildAssetMatchReport(String(segment?.prompt || ""), images(), audios());
   const matches = [...report.matches, ...(report.suggestions || [])].sort((a,b)=>(a.reference?.index??a.match?.index??0)-(b.reference?.index??b.match?.index??0));
+  const statusSummary = report.references.length
+    ? \`引用核对：\${report.matches.length} 已匹配 · \${report.references.filter(item=>item.status==="suggested").length} 有疑似候选 · \${report.missing.length} 未找到\`
+    : "按提示词中的关键词推荐素材";
   if (!matches.length) return `
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配结果</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
@@ -833,7 +836,7 @@ function renderMobileAssetMatchPanel(segment) {
   return `
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配推荐（${matches.length}）</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
-      <p class="mobile-hint">按素材在提示词中首次出现的位置排序。勾选后确认添加，不会覆盖已有素材。</p>
+      <p class="mobile-hint">${statusSummary}。按提示词中的引用顺序排列。疑似匹配请人工确认后再勾选。</p>
       ${report.missing.length?`<div class="mobile-match-missing"><strong>未找到对应素材</strong>${report.missing.map(item=>`<div>⚠ ${escapeHTML(item.label)}：${escapeHTML(item.reason)}</div>`).join("")}</div>`:""}
       ${matches.map(item=>{
         const asset=item.asset,id=String(asset.id),checked=mobileMatchSelection.has(id);
