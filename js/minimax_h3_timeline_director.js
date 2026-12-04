@@ -1861,7 +1861,7 @@ class TimelineDirectorUI {
     if(!segment){panel.hidden=true;return;}
     const rows=[...(this.assetMatchResults||[]),...(this.assetMatchSuggestions||[])].sort((a,b)=>(a.reference?.index??a.match?.index??0)-(b.reference?.index??b.match?.index??0));
     const references=this.assetMatchReferences||[];
-    const statusSummary=references.length?(\`引用核对：\${(this.assetMatchResults||[]).length} 已匹配 · \${references.filter(item=>item.status==="suggested").length} 有疑似候选 · \${(this.assetMatchMissing||[]).length} 未找到\`):"按提示词中的关键词推荐素材";
+    const statusSummary=references.length?(`引用核对：${(this.assetMatchResults||[]).length} 已匹配 · ${references.filter(item=>item.status==="suggested").length} 有疑似候选 · ${(this.assetMatchMissing||[]).length} 未找到`):"按提示词中的关键词推荐素材";
     const missingHTML=(this.assetMatchMissing||[]).map(item=>`<p>⚠ ${esc(item.label)}：${esc(item.reason)}</p>`).join("");
     const renderRows=items=>items.map(({kind,asset,match,reference})=>{
       const media=kind==='images'?`<img src="${esc(viewURL(asset.file))}" alt="">`:'<span class="m3td-match-audio">♫</span>';
