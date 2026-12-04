@@ -217,13 +217,21 @@ function semanticScore(referenceText, asset, kind) {
 }
 
 function translationScore(translatedText, asset) {
-  const source = normalizeMatchText(translatedText).replace(/\s+/g, "");
+  const stripGeneric = value => {
+    let text = normalizeMatchText(value).replace(/\s+/g, "");
+    for (const word of ["背景描述", "古董", "古代", "古老", "酒红色", "酒红", "银色", "金色", "红色", "黑色", "白色", "蓝色", "绿色", "黄色", "金属", "铜制", "木制", "道具", "物品", "卡片", "一张", "一个", "真实的"]) {
+      text = text.split(word).join("");
+    }
+    return text;
+  };
+  const source = stripGeneric(translatedText);
   if (!source || !/[\u3400-\u9fff]/.test(source)) return null;
   let best = null;
   for (const rawTerm of termsFor(asset)) {
-    const term = normalizeMatchText(rawTerm).replace(/\s+/g, "");
+    const term = stripGeneric(rawTerm);
     if (term.length < 2 || !/[\u3400-\u9fff]/.test(term)) continue;
     let common = 0;
+    const direct = source.includes(term) || term.includes(source);
     if (source.includes(term)) common = term.length;
     else if (term.includes(source)) common = source.length;
     else {
@@ -240,10 +248,10 @@ function translationScore(translatedText, asset) {
       }
     }
     const confidence = common / Math.min(source.length, term.length);
-    if (common >= 2 && confidence >= 0.40 && (!best || confidence > best.confidence)) {
+    if (common >= (direct ? 2 : 3) && confidence >= 0.45 && (!best || confidence > best.confidence)) {
       best = {
         score: Math.round(confidence * 100),
-        confidence: Math.min(0.94, confidence),
+        confidence: Math.min(0.94, direct ? Math.max(0.88, confidence) : confidence),
         term: "DeepL：" + translatedText + " → " + rawTerm,
         index: 0,
         method: "translation",
