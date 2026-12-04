@@ -311,6 +311,39 @@ function receiveExecutionStatus(message) {
   }
 }
 
+let statusPollTimer = 0;
+let statusPollInFlight = false;
+
+async function pollServerStatus() {
+  if (!sessionToken || statusPollInFlight) return;
+  statusPollInFlight = true;
+  try {
+    const response = await fetch(API_ROOT + "/status", {
+      headers: { Authorization: "Bearer " + sessionToken },
+      cache: "no-store",
+    });
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (payload.queue_status) renderQueue(payload.queue_status);
+    if (payload.execution_status?.status) receiveExecutionStatus(payload.execution_status);
+  } catch (_) {
+    // The WebSocket reconnect path remains authoritative for session recovery.
+  } finally {
+    statusPollInFlight = false;
+  }
+}
+
+function startStatusPolling() {
+  if (statusPollTimer || !sessionToken) return;
+  void pollServerStatus();
+  statusPollTimer = setInterval(() => void pollServerStatus(), 1500);
+}
+
+function stopStatusPolling() {
+  if (statusPollTimer) clearInterval(statusPollTimer);
+  statusPollTimer = 0;
+}
+
 function feedback(message, state = "") {
   if (!pairFeedback) return;
   pairFeedback.textContent = message;
@@ -326,6 +359,7 @@ function setConnected(connected, detail = "") {
   document.body.classList.toggle("is-connected", connected);
   if (editor) editor.hidden = !connected;
   if (!connected) {
+    stopStatusPolling();
     activePromptId = "";
     workflowBusy = false;
   }
@@ -335,7 +369,10 @@ function setConnected(connected, detail = "") {
   if (gettingStarted) gettingStarted.hidden = connected;
   if (footerNote) footerNote.hidden = connected;
   document.querySelector(".bottom-nav")?.classList.toggle("is-visible", connected);
-  if (connected) renderPanel();
+  if (connected) {
+    renderPanel();
+    startStatusPolling();
+  }
 }
 
 function syncActiveSelection() {
