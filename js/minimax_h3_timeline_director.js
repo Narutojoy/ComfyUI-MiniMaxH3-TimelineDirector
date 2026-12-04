@@ -2,6 +2,7 @@ import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 import { createWindows, editWindow, minimumAlignedLength, nearestOverlap, applyGlobalOverlapFrames, setWindowContributionDuration } from "./segment_windows.mjs";
 import { attachMobilePairing } from "./mobile_desktop.mjs?v=20261204-08";
+import { buildAssetMatches } from "./asset_matcher.mjs";
 
 const TIMELINE_NODE_NAMES = new Set(["MiniMaxH3TimelinePlanner", "MiniMaxH3TimelineDirector"]);
 const STYLE_ID = "m3td-style";
@@ -279,6 +280,17 @@ function installStyles() {
     .m3td-segment-title { display:flex; align-items:center; justify-content:flex-start; gap:10px; min-height:32px; padding:5px 8px;
       color:#dce6f6; background:#202735; border-bottom:1px solid #30394a; }
     .m3td-segment-title strong { cursor:text; }
+    .m3td-asset-alias { position:absolute; right:22px; top:2px; z-index:3; width:17px; height:17px; padding:0; border:0; border-radius:50%; color:#dffcff; background:#244b59; font-size:10px; line-height:17px; cursor:pointer; }
+    .m3td-match-panel { margin:7px; padding:8px; border:1px solid #426477; border-radius:6px; background:#101c27; }
+    .m3td-match-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px; color:#e4f5ff; font-weight:700; }
+    .m3td-match-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:6px; }
+    .m3td-match-item { display:flex; align-items:center; gap:7px; min-width:0; padding:5px; border:1px solid #303e50; border-radius:5px; background:#172330; }
+    .m3td-match-item img { width:48px; height:48px; flex:0 0 48px; object-fit:cover; border-radius:4px; background:#0a1017; }
+    .m3td-match-audio { display:flex; width:48px; height:48px; flex:0 0 48px; align-items:center; justify-content:center; border-radius:4px; color:#e8c78e; background:#3b3021; font-size:22px; }
+    .m3td-match-info { min-width:0; flex:1; }
+    .m3td-match-info strong,.m3td-match-info small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .m3td-match-info small { margin-top:3px; color:#93a5bb; }
+    .m3td-match-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
     .m3td-segment-duration { display:inline-flex; align-items:center; gap:5px; margin-left:12px; color:#9eacc1; white-space:nowrap; flex:0 0 auto; }
     .m3td-segment-duration input { width:68px; height:23px; padding:2px 5px; color:#e8f5ff; background:#101722; border:1px solid #4a6079; border-radius:4px; font:inherit; }
     .m3td-segment-title .m3td-segment-timing { margin-left:auto; color:#a8b5c9; font-size:11px; white-space:nowrap; }
@@ -729,6 +741,7 @@ class TimelineDirectorUI {
       </div>
       <div class="m3td-segments" hidden>
         <div class="m3td-segment-head"><button type="button" class="m3td-collapse-toggle" data-collapse-toggle="segments" aria-expanded="true"><strong>${esc(tr("assignByPrompt"))}</strong></button><span class="m3td-segment-note">${esc(tr("segmentNote"))}</span></div>
+        <div class="m3td-match-panel" data-match-panel hidden></div>
         <div class="m3td-segment-list" data-collapse-panel="segments"></div>
       </div>
       <div class="m3td-foot"><strong>${esc(tr("promptLabels"))}</strong><span class="m3td-tags"></span></div>
@@ -1475,7 +1488,7 @@ class TimelineDirectorUI {
 
   renderAssets() {
     const imageBins=[["character",this.root.querySelector('[data-bin="images-character"]')],["props",this.root.querySelector('[data-bin="images-props"]')],["scene",this.root.querySelector('[data-bin="images-scene"]')]];
-    const imgHtml=(asset,index)=>`<div class="m3td-asset ${this.imageAssetSelection?.has(String(asset.id))?"asset-selected":""}" draggable="true" data-asset-id="${esc(asset.id)}" data-asset-kind="images" title="${esc(tr("dragReorder"))}"><img draggable="false" src="${esc(viewURL(asset.file))}"><span class="m3td-asset-tag">&lt;Picture ${index+1}&gt;</span><div class="m3td-asset-bottom"><span class="m3td-asset-name" data-edit-asset-name="${esc(asset.id)}" data-asset-kind="images" title="双击改名" style="cursor:pointer;">${esc(asset.name)}</span><button draggable="false" class="m3td-asset-x" data-remove-image="${esc(asset.id)}">×</button></div></div>`;
+    const imgHtml=(asset,index)=>`<div class="m3td-asset ${this.imageAssetSelection?.has(String(asset.id))?"asset-selected":""}" draggable="true" data-asset-id="${esc(asset.id)}" data-asset-kind="images" title="${esc(tr("dragReorder"))}"><img draggable="false" src="${esc(viewURL(asset.file))}"><span class="m3td-asset-tag">&lt;Picture ${index+1}&gt;</span><div class="m3td-asset-bottom"><span class="m3td-asset-name" data-edit-asset-name="${esc(asset.id)}" data-asset-kind="images" title="双击改名" style="cursor:pointer;">${esc(asset.name)}</span><button type="button" draggable="false" class="m3td-asset-alias" data-edit-asset-alias="${esc(asset.id)}" data-asset-kind="images" title="设置中英文匹配词">词</button><button draggable="false" class="m3td-asset-x" data-remove-image="${esc(asset.id)}">×</button></div></div>`;
     for(const [group,bin] of imageBins){
       bin.innerHTML=this.state.images.filter(asset=>(asset.group||"character")===group).map(imgHtml).join("");
       for(const button of bin.querySelectorAll("[data-remove-image]"))button.onclick=event=>{event.stopPropagation();this.state.images=this.state.images.filter(asset=>asset.id!==button.dataset.removeImage);this.imageAssetSelection?.delete(String(button.dataset.removeImage));this.pruneSegmentAssignments();this.sync();this.render();};
@@ -1486,7 +1499,7 @@ class TimelineDirectorUI {
     for(const [group,bin] of audioBins){
       bin.innerHTML=this.state.audios.filter(asset=>(asset.audioGroup||"ref")===group).map((asset,index)=>{
         const ordinal=this.state.audios.filter(item=>(item.audioGroup||"ref")===group&&item.audioMode!=="locked").findIndex(item=>item.id===asset.id)+1;
-        return `<div class="m3td-asset audio" draggable="true" data-asset-id="${esc(asset.id)}" data-asset-kind="audios" title="${esc(tr("audioModeHelp"))}"><select draggable="false" class="m3td-audio-mode ${asset.audioMode==="locked"?"locked":""}" data-audio-mode="${esc(asset.id)}"><option value="reference" ${asset.audioMode!=="locked"?"selected":""}>${esc(tr("audioModeReference"))}</option><option value="locked" ${asset.audioMode==="locked"?"selected":""}>${esc(tr("audioModeLocked"))}</option></select><div class="m3td-asset-bottom"><span class="m3td-asset-tag">${asset.audioMode==="locked"?esc(tr("lockedAudio")):`&lt;Audio ${ordinal}&gt;`}</span><button draggable="false" class="m3td-asset-x" data-remove-audio="${esc(asset.id)}">×</button></div><div class="m3td-audio-name" data-edit-asset-name="${esc(asset.id)}" data-asset-kind="audios" title="双击改名" style="cursor:pointer;">${esc(asset.name)}</div></div>`;
+        return `<div class="m3td-asset audio" draggable="true" data-asset-id="${esc(asset.id)}" data-asset-kind="audios" title="${esc(tr("audioModeHelp"))}"><select draggable="false" class="m3td-audio-mode ${asset.audioMode==="locked"?"locked":""}" data-audio-mode="${esc(asset.id)}"><option value="reference" ${asset.audioMode!=="locked"?"selected":""}>${esc(tr("audioModeReference"))}</option><option value="locked" ${asset.audioMode==="locked"?"selected":""}>${esc(tr("audioModeLocked"))}</option></select><div class="m3td-asset-bottom"><span class="m3td-asset-tag">${asset.audioMode==="locked"?esc(tr("lockedAudio")):`&lt;Audio ${ordinal}&gt;`}</span><button type="button" draggable="false" class="m3td-asset-alias" data-edit-asset-alias="${esc(asset.id)}" data-asset-kind="audios" title="设置中英文匹配词">词</button><button draggable="false" class="m3td-asset-x" data-remove-audio="${esc(asset.id)}">×</button></div><div class="m3td-audio-name" data-edit-asset-name="${esc(asset.id)}" data-asset-kind="audios" title="双击改名" style="cursor:pointer;">${esc(asset.name)}</div></div>`;
       }).join("");
       for(const button of bin.querySelectorAll("[data-remove-audio]"))button.onclick=event=>{event.stopPropagation();this.state.audios=this.state.audios.filter(asset=>asset.id!==button.dataset.removeAudio);this.pruneSegmentAssignments();this.sync();this.render();};
       for(const select of bin.querySelectorAll("[data-audio-mode]")){
@@ -1494,6 +1507,16 @@ class TimelineDirectorUI {
         select.onchange=()=>{const asset=this.state.audios.find(item=>String(item.id)===String(select.dataset.audioMode));if(!asset)return;asset.audioMode=select.value==="locked"?"locked":"reference";this.sync();this.render();};
       }
       this.bindAssetReorder(bin,"audios","audioOrderUpdated",group);
+    }
+    for(const aliasButton of this.root.querySelectorAll("[data-edit-asset-alias]")){
+      aliasButton.onclick=event=>{
+        event.preventDefault();event.stopPropagation();
+        const kind=aliasButton.dataset.assetKind,id=String(aliasButton.dataset.editAssetAlias),asset=this.state[kind]?.find(item=>String(item.id)===id);
+        if(!asset)return;
+        const value=prompt("请输入匹配词，中文或英文均可，多个词用逗号分隔。\n例如：Xiao Jingheng, silver-haired man, delivery uniform",String(asset.matchAliases||""));
+        if(value===null)return;
+        asset.matchAliases=value.trim();this.sync();this.render();
+      };
     }
     for(const nameEl of this.root.querySelectorAll("[data-edit-asset-name]")){
       nameEl.ondblclick=event=>{
@@ -1780,6 +1803,46 @@ class TimelineDirectorUI {
     };
   }
 
+  openAssetMatchPanel(index) {
+    const segment=this.state.segmentConfig.segments[index];
+    if(!segment)return;
+    if(!String(segment.prompt||'').trim()){this.setStatus('当前分段还没有提示词，无法匹配素材');return;}
+    this.assetMatchActiveIndex=index;
+    this.assetMatchResults=buildAssetMatches(segment.prompt,this.state.images,this.state.audios);
+    this.renderAssetMatchPanel();
+  }
+
+  renderAssetMatchPanel() {
+    const panel=this.root.querySelector('[data-match-panel]');
+    if(!panel)return;
+    const index=this.assetMatchActiveIndex,segment=this.state.segmentConfig.segments[index];
+    if(!segment){panel.hidden=true;return;}
+    const rows=this.assetMatchResults||[];
+    const renderRows=items=>items.map(({kind,asset,match})=>{
+      const media=kind==='images'?`<img src="${esc(viewURL(asset.file))}" alt="">`:'<span class="m3td-match-audio">♫</span>';
+      const category=kind==='images'?({character:'人物',props:'道具',scene:'场景'}[asset.group||'character']||'图片'):'参考音频';
+      return `<label class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${category} · 命中：${esc(match.term)}</small></span></label>`;
+    }).join('');
+    const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
+    panel.hidden=false;
+    panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（勾选后加入）</span><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${rows.length?`<div class="m3td-match-list">${imageRows.length?renderRows(imageRows):''}${audioRows.length?renderRows(audioRows):''}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">不会覆盖当前分段已有素材；图片最多 9 个，音频最多 3 个。</span></div>`;
+    panel.querySelector('[data-match-close]').onclick=()=>{panel.hidden=true;};
+    panel.querySelector('[data-match-add]')?.addEventListener('click',()=>{
+      const current=this.state.segmentConfig.segments[index];if(!current)return;
+      const selected=[...panel.querySelectorAll('[data-match-pick]:checked')];
+      let addedImages=0,addedAudios=0,skipped=0;
+      for(const input of selected){
+        const kind=input.dataset.matchKind,id=String(input.dataset.matchPick),assigned=current[kind];
+        if(assigned.some(value=>String(value)===id))continue;
+        const limit=kind==='images'?MAX_SEGMENT_IMAGES:MAX_SEGMENT_AUDIOS;
+        if(assigned.length>=limit){skipped++;continue;}
+        assigned.push(id);if(kind==='images')addedImages++;else addedAudios++;
+      }
+      panel.hidden=true;this.sync();this.render();
+      this.setStatus(`已添加图片 ${addedImages} 个、音频 ${addedAudios} 个${skipped?`；因数量上限跳过 ${skipped} 个`:''}`);
+    });
+  }
+
   renderSegments() {
     const section=this.root.querySelector(".m3td-segments"),list=this.root.querySelector(".m3td-segment-list");
     const count=this.state.segmentConfig?.count||0;
@@ -1807,7 +1870,7 @@ class TimelineDirectorUI {
       const overlap=index?this.state.segmentConfig.segments[index-1].endFrame-segment.startFrame:0;
       const timing=timelineMode?tr("segmentTiming",{start:(segment.startFrame/24).toFixed(3),end:(segment.endFrame/24).toFixed(3),frames:segment.endFrame-segment.startFrame,overlap}):tr("segmentPromptMatch",{index:index+1});
       return `<section class="m3td-segment" data-segment="${index}">
-      <div class="m3td-segment-title"><strong data-edit-segment-name="${index}" title="双击修改分段名称">${esc(segmentLabel(segment,index))}</strong><label class="m3td-segment-duration">时长 <input type="number" min="${(5/24).toFixed(3)}" step="0.04" value="${(timelineMode?(segment.endFrame-segment.startFrame)/24:this.state.selection.duration).toFixed(2)}" data-segment-duration="${index}"> 秒</label>${`<span class="m3td-segment-timing">${esc(timing)}</span>`}</div>
+      <div class="m3td-segment-title"><strong data-edit-segment-name="${index}" title="双击修改分段名称">${esc(segmentLabel(segment,index))}</strong><button type="button" class="m3td-btn" data-match-segment="${index}" title="根据当前提示词推荐素材">找素材</button><label class="m3td-segment-duration">时长 <input type="number" min="${(5/24).toFixed(3)}" step="0.04" value="${(timelineMode?(segment.endFrame-segment.startFrame)/24:this.state.selection.duration).toFixed(2)}" data-segment-duration="${index}"> 秒</label>${`<span class="m3td-segment-timing">${esc(timing)}</span>`}</div>
       <div class="m3td-segment-bins">
         <div class="m3td-segment-bin" data-segment-drop="images" data-segment-index="${index}"><label class="m3td-segment-bin-label">${esc(tr("segmentImages"))}</label><div class="m3td-segment-bin-list">${segment.images.map((id,i)=>this.segmentAssetHTML("images",id,i,index)).join("")}</div></div>
         <div class="m3td-segment-bin" data-segment-drop="audios" data-segment-index="${index}"><label class="m3td-segment-bin-label">${esc(tr("segmentAudio"))}</label><div class="m3td-segment-bin-list">${segment.audios.map((id,i)=>this.segmentAssetHTML("audios",id,i,index)).join("")}</div></div>
@@ -2037,6 +2100,9 @@ class TimelineDirectorUI {
         this.selectWindowGeometry();this.sync();this.render();
       };
     }
+    for(const matchButton of list.querySelectorAll("[data-match-segment]"))matchButton.onclick=event=>{
+      event.preventDefault();event.stopPropagation();this.openAssetMatchPanel(num(matchButton.dataset.matchSegment));
+    };
     for(const input of list.querySelectorAll("[data-segment-prompt]")){
       input.oninput=()=>{this.state.segmentConfig.segments[num(input.dataset.segmentPrompt)].prompt=input.value;this.sync();this.renderGlobalPromptState();};
       // Keep text editing inside the DOM widget under Nodes 2.0.
