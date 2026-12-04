@@ -20,6 +20,27 @@ from .mobile_sync import _broadcast, _get_session, _lock, _sessions, _valid_stat
 log = logging.getLogger("MiniMaxH3TimelineDirector.MobileExecution")
 MAX_COMMAND_BYTES = 4096
 
+# Per-prompt sampler accounting. Only nodes whose API class identifies them
+# as samplers contribute; VAE, decode, mux and file-save progress is ignored.
+_sampler_nodes_by_prompt: dict[str, set[str]] = {}
+_sampler_values_by_prompt: dict[str, dict[str, tuple[float, float]]] = {}
+
+
+def _register_sampler_nodes(prompt_id: str, prompt: dict[str, Any]) -> None:
+    sampler_ids = {
+        str(node_id)
+        for node_id, node in prompt.items()
+        if isinstance(node, dict)
+        and isinstance(node.get("class_type"), str)
+        and "sampler" in node["class_type"].lower()
+    }
+    _sampler_nodes_by_prompt[prompt_id] = sampler_ids
+    _sampler_values_by_prompt[prompt_id] = {}
+    while len(_sampler_nodes_by_prompt) > 128:
+        oldest = next(iter(_sampler_nodes_by_prompt))
+        _sampler_nodes_by_prompt.pop(oldest, None)
+        _sampler_values_by_prompt.pop(oldest, None)
+
 
 class _MobileSamplerProgressHandler(ProgressHandler):
     """Forward native ComfyUI sampler progress to its owning mobile session."""
@@ -42,6 +63,10 @@ def _deliver_sampler_progress(prompt_id: str, node_id: str, value: float, max_va
 
     if not isinstance(prompt_id, str) or not prompt_id:
         return
+    sampler_ids = _sampler_nodes_by_prompt.get(prompt_id)
+    node_key = str(node_id)
+    if not sampler_ids or node_key not in sampler_ids:
+        return
     try:
         value = float(value)
         max_value = float(max_value)
@@ -49,15 +74,24 @@ def _deliver_sampler_progress(prompt_id: str, node_id: str, value: float, max_va
         return
     if not (max_value > 0):
         return
-    percent = max(0, min(100, round(value / max_value * 100)))
+
+    # Combine sampler nodes as one weighted sequence. A 6-step sampler
+    # followed by a 2-step sampler reports 2/8 ... 8/8 without resetting.
+    values = _sampler_values_by_prompt.setdefault(prompt_id, {})
+    values[node_key] = (max(0.0, min(value, max_value)), max_value)
+    total_max = sum(item[1] for item in values.values())
+    total_value = sum(item[0] for item in values.values())
+    if not (total_max > 0):
+        return
+    percent = max(0, min(100, round(total_value / total_max * 100)))
     for session in tuple(_sessions.values()):
         if prompt_id not in session.prompt_ids:
             continue
         progress = {
             "prompt_id": prompt_id,
-            "node": str(node_id)[:128],
-            "value": value,
-            "max": max_value,
+            "node": node_key[:128],
+            "value": total_value,
+            "max": total_max,
             "percent": percent,
             "sampler_phase": phase,
         }
@@ -285,6 +319,7 @@ async def mobile_run(request: web.Request) -> web.Response:
                 return web.json_response({"ok": True, "status": "already_queued", "prompt_id": existing_prompt_id, "revision": session.revision})
             number = prompt_server.number
             prompt_server.number += 1
+            _register_sampler_nodes(prompt_id, prompt)
             prompt_server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], sensitive))
             session.prompt_ids.add(prompt_id)
             session.run_requests[request_id] = prompt_id
