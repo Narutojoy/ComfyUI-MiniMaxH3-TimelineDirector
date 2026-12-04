@@ -333,6 +333,20 @@ function installStyles() {
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const num = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+
+function extractDetailedDescriptionDuration(promptText) {
+  const source = String(promptText || "");
+  const section = source.match(/(?:^|\\n)detailed_description\\s*:\\s*([\\s\\S]*?)(?=\\n[A-Za-z_][\\w-]*\\s*:\\s*(?:\\n|$)|$)/i)?.[1];
+  if (!section) return null;
+  const ranges = Array.from(section.matchAll(/\\[\\s*(\\d+(?:\\.\\d+)?)\\s*s\\s*[-–—]\\s*(\\d+(?:\\.\\d+)?)\\s*s\\s*\\]/gi),
+    match => ({ start: Number(match[1]), end: Number(match[2]) }));
+  if (!ranges.length || ranges.some(range => !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end <= range.start)) return null;
+  const start = Math.min(...ranges.map(range => range.start));
+  const end = Math.max(...ranges.map(range => range.end));
+  const duration = end - start;
+  return duration > 0 && duration <= 3600 ? duration : null;
+}
+
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const alignReferenceDimension = (value, fallback = 32) => clamp(Math.round(num(value, fallback) / 32) * 32, 32, 16384);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -493,6 +507,7 @@ class TimelineDirectorUI {
     this.previewClipId = null;
     this.segmentCountDraft = this.state.segmentConfig.count;
     this.activeSegment=this.state.segmentConfig.activeIndex||0;
+    this.segmentDurationParseTimers = new Map();
     this.selectedSegments=new Set([this.activeSegment]);
     this.segmentProgress=new Map();
     this.segmentRunActive=false;
@@ -2256,8 +2271,15 @@ class TimelineDirectorUI {
     };
     for(const durationInput of list.querySelectorAll("[data-segment-duration]")){
       for(const eventName of ["pointerdown","keydown","wheel"])durationInput.addEventListener(eventName,event=>event.stopPropagation());
+      const index=num(durationInput.dataset.segmentDuration);
+      durationInput.addEventListener("focus",()=>{
+        const pending=this.segmentDurationParseTimers.get(index);
+        if(pending){clearTimeout(pending);this.segmentDurationParseTimers.delete(index);}
+      });
       durationInput.onchange=()=>{
-        const index=num(durationInput.dataset.segmentDuration),seconds=Math.max(5/24,num(durationInput.value,this.state.selection.duration)),requestedFrames=Math.round(seconds*24),count=this.state.segmentConfig.count;
+        const pending=this.segmentDurationParseTimers.get(index);
+        if(pending){clearTimeout(pending);this.segmentDurationParseTimers.delete(index);}
+        const seconds=Math.max(5/24,num(durationInput.value,this.state.selection.duration)),requestedFrames=Math.round(seconds*24),count=this.state.segmentConfig.count;
         if(!this.hasSegmentWindows()){
           const previous=this.state.segmentConfig.segments;
           this.state.segmentConfig.segments=createWindows(previous,count,Math.round(this.state.selection.duration*24),Math.max(0,Math.floor(num(this.state.segmentConfig.globalOverlapFrames,39))));
@@ -2272,7 +2294,23 @@ class TimelineDirectorUI {
       event.preventDefault();event.stopPropagation();this.openAssetMatchPanel(num(matchButton.dataset.matchSegment));
     };
     for(const input of list.querySelectorAll("[data-segment-prompt]")){
-      input.oninput=()=>{this.state.segmentConfig.segments[num(input.dataset.segmentPrompt)].prompt=input.value;this.sync();this.renderGlobalPromptState();};
+      input.oninput=()=>{
+        const index=num(input.dataset.segmentPrompt);
+        this.state.segmentConfig.segments[index].prompt=input.value;
+        this.sync();this.renderGlobalPromptState();
+        const pending=this.segmentDurationParseTimers.get(index);
+        if(pending)clearTimeout(pending);
+        const timer=setTimeout(()=>{
+          this.segmentDurationParseTimers.delete(index);
+          const seconds=extractDetailedDescriptionDuration(input.value);
+          if(seconds===null)return;
+          const durationInput=list.querySelector(`[data-segment-duration="${index}"]`);
+          if(!durationInput)return;
+          durationInput.value=seconds.toFixed(2);
+          durationInput.dispatchEvent(new Event("change",{bubbles:true}));
+        },350);
+        this.segmentDurationParseTimers.set(index,timer);
+      };
       // Keep text editing inside the DOM widget under Nodes 2.0.
       for(const event of ["pointerdown","keydown","keyup"])input.addEventListener(event,e=>e.stopPropagation());
     }
