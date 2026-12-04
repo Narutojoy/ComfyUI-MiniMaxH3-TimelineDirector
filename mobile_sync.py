@@ -47,6 +47,7 @@ class MobileSession:
     queue_status: dict[str, Any] = field(default_factory=lambda: {"queue_running": [], "queue_pending": []})
     prompt_ids: set[str] = field(default_factory=set)
     active_prompt_id: str = ""
+    run_requests: dict[str, str] = field(default_factory=dict)
 
 
 def _json_size(value: Any) -> int:
