@@ -59,15 +59,16 @@ export function buildAssetMatchReport(prompt, images, audios) {
     .sort((a, b) => a.match.index - b.match.index || b.match.score - a.match.score);
   const normalizedPrompt = normalizeMatchText(prompt);
   const missing = REQUIREMENT_CUES
-    .filter(cue => cue.patterns.test(String(prompt || "")))
-    .filter(cue => !matches.some(item => cue.key === "character"
+    .map(cue => ({ cue, hit: String(prompt || "").match(cue.patterns) }))
+    .filter(item => item.hit)
+    .filter(({ cue }) => !matches.some(item => cue.key === "character"
       ? item.kind === "images" && (item.asset.group || "character") === "character"
       : cue.key === "props"
         ? item.kind === "images" && item.asset.group === "props"
         : cue.key === "scene"
           ? item.kind === "images" && item.asset.group === "scene"
           : item.kind === "audios"))
-    .map(cue => ({ key: cue.key, label: cue.label, reason: "提示词提到了此类内容，但没有匹配到对应分类素材" }));
+    .map(({ cue, hit }) => ({ key: cue.key, label: cue.label, term: hit[0], reason: "提示词中出现“" + hit[0] + "”，但没有匹配到对应分类素材" }));
   return { matches, missing, normalizedPrompt };
 }
 
