@@ -724,6 +724,7 @@ export function attachMobilePairing(ui) {
       if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
       token = payload.token;
       try { localStorage.setItem(credentialKey(), token); } catch (_) {}
+      void ui.loadPersistentAssetAliases?.();
       revision = payload.revision;
       let snapshotWarning = "";
       let snapshotSavedLabel = "";
