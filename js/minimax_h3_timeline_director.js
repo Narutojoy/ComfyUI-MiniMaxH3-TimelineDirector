@@ -1551,8 +1551,8 @@ class TimelineDirectorUI {
     }
     for(const aliasButton of this.root.querySelectorAll("[data-edit-asset-alias]")){
       aliasButton.onclick=async event=>{
-        await (this.assetAliasesReady||Promise.resolve());
         event.preventDefault();event.stopPropagation();
+        await (this.assetAliasesReady||Promise.resolve());
         const kind=aliasButton.dataset.assetKind,id=String(aliasButton.dataset.editAssetAlias),asset=this.state[kind]?.find(item=>String(item.id)===id);
         if(!asset)return;
         const value=prompt("请输入匹配词，中文或英文均可，多个词用逗号分隔。\n例如：Xiao Jingheng, silver-haired man, delivery uniform",String(asset.matchAliases||""));
