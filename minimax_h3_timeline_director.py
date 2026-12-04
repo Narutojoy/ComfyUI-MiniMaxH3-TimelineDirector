@@ -1686,6 +1686,13 @@ class MiniMaxH3TimelinePlanner(io.ComfyNode):
         complete_plan = _create_timeline_plan(
             source_timeline_data, source_width, source_height, source_seconds, None
         )
+        try:
+            timeline_identity = json.loads(source_timeline_data)
+            mobile_node_uuid = str(timeline_identity.get("_m3td_mobile_node_uuid") or "")
+        except (TypeError, ValueError):
+            mobile_node_uuid = ""
+        if mobile_node_uuid:
+            complete_plan["director_node_uuid"] = mobile_node_uuid
         log.warning(
             "[MiniMaxH3 Timeline Progress DIAG] Planner unique_id=%r type=%s",
             unique_id, type(unique_id).__name__,
@@ -1743,6 +1750,8 @@ class MiniMaxH3TimelinePlanner(io.ComfyNode):
             )
         if unique_id is not None:
             selected_plan["director_node_id"] = str(unique_id)
+        if mobile_node_uuid:
+            selected_plan["director_node_uuid"] = mobile_node_uuid
         return io.NodeOutput(
             selected_plan, _create_prompt_media_bundle(selected_plan), complete_plan
         )
