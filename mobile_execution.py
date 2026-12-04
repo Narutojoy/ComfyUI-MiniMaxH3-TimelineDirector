@@ -14,7 +14,7 @@ import execution
 from server import PromptServer
 
 from .mobile_snapshot import _locks as _snapshot_locks, _snapshot_path
-from .mobile_sync import _broadcast, _get_session, _lock, _valid_state
+from .mobile_sync import _broadcast, _get_session, _lock, _sessions, _valid_state
 
 log = logging.getLogger("MiniMaxH3TimelineDirector.MobileExecution")
 MAX_COMMAND_BYTES = 4096
@@ -181,6 +181,8 @@ async def mobile_run(request: web.Request) -> web.Response:
         if latest_snapshot.get("snapshot_revision") != expected_snapshot_revision:
             return web.json_response({"error": "snapshot_revision_conflict"}, status=409)
         async with _lock:
+            if not any(item is session for item in _sessions.values()):
+                raise web.HTTPUnauthorized(text="Pairing was replaced or revoked")
             if expected_revision != session.revision:
                 return web.json_response({
                     "error": "revision_conflict",
