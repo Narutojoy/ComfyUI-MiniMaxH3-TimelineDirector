@@ -1866,12 +1866,36 @@ class TimelineDirectorUI {
     const renderRows=items=>items.map(({kind,asset,match,reference})=>{
       const media=kind==='images'?`<img src="${esc(viewURL(asset.file))}" alt="">`:'<span class="m3td-match-audio">♫</span>';
       const category=kind==='images'?({character:'人物',props:'道具',scene:'场景'}[asset.group||'character']||'图片'):'参考音频';
-      return `<label class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small></span></label>`;
+      const identity=String(reference?.identity||"").trim();
+      const aliases=Array.isArray(asset.matchAliases)?asset.matchAliases.map(String):String(asset.matchAliases||"").split(/[,，;；\\n]+/);
+      const remembered=!!identity&&aliases.some(value=>value.trim().toLowerCase()===identity.toLowerCase());
+      const learnButton=match.method==="fuzzy"&&identity
+        ? `<button type="button" class="m3td-btn" data-match-learn="${esc(asset.id)}" data-match-kind="${kind}" data-match-identity="${esc(identity)}" ${remembered?"disabled":""}>${remembered?"已记住 ✓":"确认对应关系并记住"}</button>`
+        : "";
+      return `<div class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small>${learnButton}</span></div>`;
     }).join('');
     const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
     panel.hidden=false;
     panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（按提示词出现顺序）</span><small>${esc(statusSummary)}</small><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${missingHTML?`<div class="m3td-match-missing"><strong>未找到对应素材</strong>${missingHTML}</div>`:""}${rows.length?`<div class="m3td-match-list">${renderRows(rows)}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">不会覆盖当前分段已有素材；图片最多 9 个，音频最多 3 个。</span></div>`;
     panel.querySelector('[data-match-close]').onclick=()=>{panel.hidden=true;};
+    panel.querySelectorAll("[data-match-learn]").forEach(button=>button.addEventListener("click",async()=>{
+      const kind=button.dataset.matchKind,id=String(button.dataset.matchLearn),identity=String(button.dataset.matchIdentity||"").trim();
+      const asset=this.state[kind]?.find(item=>String(item.id)===id);
+      if(!asset||!identity)return;
+      const aliases=Array.isArray(asset.matchAliases)?asset.matchAliases.map(value=>String(value).trim()).filter(Boolean):String(asset.matchAliases||"").split(/[,，;；\\n]+/).map(value=>value.trim()).filter(Boolean);
+      if(!aliases.some(value=>value.toLowerCase()===identity.toLowerCase()))aliases.push(identity);
+      asset.matchAliases=aliases.join(", ");
+      button.disabled=true;button.textContent="保存中…";
+      this.sync();
+      try{
+        await this.persistAssetAliases();
+        button.textContent="已记住 ✓";
+        this.setStatus("已记住："+identity+" → "+(asset.name||asset.file)+"；以后会优先匹配该素材");
+      }catch(error){
+        button.disabled=false;button.textContent="重试保存";
+        this.setStatus("匹配关系保存失败："+error.message);
+      }
+    }));
     panel.querySelector('[data-match-add]')?.addEventListener('click',()=>{
       const current=this.state.segmentConfig.segments[index];if(!current)return;
       const selected=[...panel.querySelectorAll('[data-match-pick]:checked')];
