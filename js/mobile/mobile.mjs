@@ -821,7 +821,7 @@ function incomingOverlapFrames(index) {
 function renderMobileAssetMatchPanel(segment) {
   if (!mobileMatchOpen) return "";
   const report = buildAssetMatchReport(String(segment?.prompt || ""), images(), audios());
-  const matches = [...report.matches, ...(report.suggestions || [])];
+  const matches = [...report.matches, ...(report.suggestions || [])].sort((a,b)=>(a.reference?.index??a.match?.index??0)-(b.reference?.index??b.match?.index??0));
   if (!matches.length) return `
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配结果</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
