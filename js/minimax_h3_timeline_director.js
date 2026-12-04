@@ -2,7 +2,7 @@ import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 import { createWindows, editWindow, minimumAlignedLength, nearestOverlap, applyGlobalOverlapFrames, setWindowContributionDuration } from "./segment_windows.mjs";
 import { attachMobilePairing } from "./mobile_desktop.mjs?v=20261204-09";
-import { buildAssetMatchReport } from "./asset_matcher.mjs?v=20261204-15";
+import { buildAssetMatchReport } from "./asset_matcher.mjs?v=20261204-16";
 
 const TIMELINE_NODE_NAMES = new Set(["MiniMaxH3TimelinePlanner", "MiniMaxH3TimelineDirector"]);
 const STYLE_ID = "m3td-style";
@@ -1872,7 +1872,7 @@ class TimelineDirectorUI {
       const learnButton=(match.method==="fuzzy"||match.method==="semantic")&&identity
         ? `<button type="button" class="m3td-btn" data-match-learn="${esc(asset.id)}" data-match-kind="${kind}" data-match-identity="${esc(identity)}" ${remembered?"disabled":""}>${remembered?"已记住 ✓":"确认对应关系并记住"}</button>`
         : "";
-      return `<div class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small>${learnButton}</span></div>`;
+      return `<div class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="semantic"?"词义候选 "+Math.round(match.confidence*100)+"% · 命中：":match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small>${learnButton}</span></div>`;
     }).join('');
     const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
     panel.hidden=false;
