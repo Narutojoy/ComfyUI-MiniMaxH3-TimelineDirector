@@ -72,7 +72,7 @@ function fuzzyScore(referenceText, asset) {
         confidence = left.size + right.size ? (2 * shared) / (left.size + right.size) : 0;
       }
       if (shorter.length >= 2 && confidence >= 0.32 && (!best || confidence > best.confidence)) {
-        best = { score: Math.round(confidence * 100), confidence, term: rawTerm, index: 0, method: "fuzzy", hitWords: [shorter] };
+        best = { score: Math.round(confidence * 100), confidence, term: rawTerm, index: 0, method: "fuzzy", isCjk: true, hitWords: [shorter] };
       }
       continue;
     }
@@ -187,7 +187,7 @@ export function buildAssetMatchReport(prompt, images, audios) {
     const fuzzyInput = identityText || referenceText;
     let candidates = pool
       .map(item => ({ ...item, match: fuzzyScore(fuzzyInput, item.asset) }))
-      .filter(item => item.match && item.match.confidence >= 0.38)
+      .filter(item => item.match && item.match.confidence >= (item.match.isCjk ? 0.30 : 0.38))
       .sort((a, b) => b.match.confidence - a.match.confidence)
       .slice(0, 3);
     if (!candidates.length && identityText && ref.description) {
