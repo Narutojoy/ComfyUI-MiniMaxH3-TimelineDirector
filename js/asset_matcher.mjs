@@ -179,6 +179,10 @@ const SEMANTIC_DICTIONARY = [
   { en: "warehouse", zh: ["仓库"], weight: 3, group: "scene" },
   { en: "driving school", zh: ["驾校"], weight: 3, group: "scene" },
   { en: "school", zh: ["学校", "驾校"], weight: 2, group: "scene" },
+  { en: "security", zh: ["保安", "安保", "保安人员"], weight: 3, group: "character" },
+  { en: "captain", zh: ["队长", "保安队长", "主管"], weight: 2.5, group: "character" },
+  { en: "guard", zh: ["保安", "门卫", "警卫"], weight: 3, group: "character" },
+  { en: "uniform", zh: ["制服", "工作服"], weight: 2, group: "character" },
   { en: "delivery jacket", zh: ["外卖服", "配送服"], weight: 2, group: "character" },
   { en: "uniform", zh: ["制服", "工作服"], weight: 1.5, group: "character" },
   { en: "robe", zh: ["长袍", "道袍", "仙袍"], weight: 2, group: "character" },
@@ -193,7 +197,8 @@ function semanticScore(referenceText, asset, kind) {
   if (!source) return null;
   const assetText = normalizeMatchText(termsFor(asset).join(" "));
   if (!assetText) return null;
-  const group = kind === "audios" ? "audios" : (asset.group || "character");
+  const rawGroup = String(asset.group || "character").toLowerCase();
+  const group = kind === "audios" ? "audios" : (["scene", "environment", "location", "background"].includes(rawGroup) ? "scene" : ["props", "prop", "object"].includes(rawGroup) ? "props" : "character");
   const hits = [];
   let totalWeight = 0;
   let matchedWeight = 0;
