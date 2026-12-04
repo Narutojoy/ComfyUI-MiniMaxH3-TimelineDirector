@@ -184,6 +184,7 @@ function semanticScore(referenceText, asset, kind) {
   const hits = [];
   let totalWeight = 0;
   let matchedWeight = 0;
+  let coreHit = false;
   for (const entry of SEMANTIC_DICTIONARY) {
     const escaped = entry.en.replace(/[.*+?^$()|[\]\\]/g, "\\function legacyReport(prompt, images, audios) {");
     if (!new RegExp("(?:^| )" + escaped + "(?:$| )", "i").test(source)) continue;
@@ -192,10 +193,11 @@ function semanticScore(referenceText, asset, kind) {
     const found = entry.zh.find(term => assetText.includes(normalizeMatchText(term)));
     if (found) {
       matchedWeight += entry.weight;
+      if (entry.weight >= 2) coreHit = true;
       hits.push(entry.en + "→" + found);
     }
   }
-  if (!hits.length || totalWeight <= 0) return null;
+  if (!hits.length || !coreHit || totalWeight <= 0) return null;
   const confidence = Math.min(0.96, matchedWeight / totalWeight * 0.82 + Math.min(hits.length, 2) * 0.08);
   return {
     score: Math.round(confidence * 100),
