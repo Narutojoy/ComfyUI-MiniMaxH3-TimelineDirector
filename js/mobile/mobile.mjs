@@ -1,5 +1,5 @@
 import { createWindows, setWindowContributionDuration, applyGlobalOverlapFrames, editWindow } from "../segment_windows.mjs";
-import { buildAssetMatchReport } from "../asset_matcher.mjs?v=20261204-18";
+import { buildAssetMatchReport } from "../asset_matcher.mjs?v=20261204-19";
 
 const helpDialog = document.querySelector("#connect-dialog");
 const pairInput = document.querySelector("#pair-code");
@@ -73,6 +73,9 @@ let reconnectDelay = 1000;
 let activePanel = "segments";
 let mobileMatchOpen = false;
 let mobileMatchSelection = new Set();
+let mobileMatchTranslations = {};
+let mobileMatchTranslationPrompt = "";
+let mobileMatchTranslationStatus = "";
 let activeSegment = 0;
 let rememberedSegmentPromptScrollTop = 0;
 const rememberedPickerScrollLeftByPanel = { segments: 0, assets: 0 };
@@ -819,9 +822,43 @@ function incomingOverlapFrames(index) {
   return Number.isFinite(overlap) ? Math.max(0, Math.round(overlap)) : 0;
 }
 
+
+async function requestMissingAssetTranslations(report, promptText) {
+  const references = (report.references || [])
+    .filter(item => item.status === "missing" && String(item.identity || "").trim())
+    .map(item => ({ identity: item.identity, description: item.description || "" }));
+  if (!references.length || !sessionToken) return;
+  mobileMatchTranslationStatus = "本地词典未找到，正在尝试 DeepL 云端翻译…";
+  renderPanel();
+  try {
+    const response = await fetch(API_ROOT + "/translation/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + sessionToken },
+      body: JSON.stringify({ references })
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
+    if (!mobileMatchOpen || String(selectedSegment()?.prompt || "") !== promptText) return;
+    mobileMatchTranslations = payload.translations || {};
+    mobileMatchTranslationPrompt = promptText;
+    mobileMatchTranslationStatus = Object.keys(mobileMatchTranslations).length
+      ? "DeepL 已返回翻译候选；请核对素材后再确认记忆。"
+      : "DeepL 没有返回可用译文。";
+    renderPanel();
+  } catch (error) {
+    if (!mobileMatchOpen || String(selectedSegment()?.prompt || "") !== promptText) return;
+    mobileMatchTranslationStatus = error.message === "deepl_not_configured_or_disabled"
+      ? "云端翻译尚未启用或配置，请到「设置」填写 DeepL API Key。"
+      : "云端翻译暂不可用（" + error.message + "），本地匹配仍可继续。";
+    renderPanel();
+  }
+}
+
 function renderMobileAssetMatchPanel(segment) {
   if (!mobileMatchOpen) return "";
-  const report = buildAssetMatchReport(String(segment?.prompt || ""), images(), audios());
+  const promptText = String(segment?.prompt || "");
+  const translations = mobileMatchTranslationPrompt === promptText ? mobileMatchTranslations : {};
+  const report = buildAssetMatchReport(promptText, images(), audios(), translations);
   const matches = [...report.matches, ...(report.suggestions || [])].sort((a,b)=>(a.reference?.index??a.match?.index??0)-(b.reference?.index??b.match?.index??0));
   const statusSummary = report.references.length
     ? `引用核对：${report.matches.length} 已匹配 · ${report.references.filter(item=>item.status==="suggested").length} 有疑似候选 · ${report.missing.length} 未找到`
@@ -830,6 +867,7 @@ function renderMobileAssetMatchPanel(segment) {
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配结果</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
       <p class="mobile-hint">${statusSummary}。没有找到可直接添加的素材。</p>
+      ${mobileMatchTranslationStatus?`<p class="mobile-hint" role="status">${escapeHTML(mobileMatchTranslationStatus)}</p>`:""}
       ${report.missing.length?`<div class="mobile-match-missing"><strong>未找到对应素材</strong>${report.missing.map(item=>`<div>⚠ ${escapeHTML(item.label)} · ${escapeHTML(item.term || "")}：${escapeHTML(item.reason)}</div>`).join("")}</div>`:""}
       <p class="mobile-hint">可以给素材补充中英文匹配词后再试。</p>
     </section>`;
@@ -838,13 +876,14 @@ function renderMobileAssetMatchPanel(segment) {
       <div class="mobile-card-heading"><h3>素材匹配推荐（${matches.length}）</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
       <p class="mobile-hint">${statusSummary}。按提示词中的引用顺序排列。对疑似或词义候选点击「确认对应关系并记住」，以后相同英文身份会优先匹配该素材。</p>
       <p class="mobile-hint" id="mobile-match-learn-status" role="status" aria-live="polite"></p>
+      ${mobileMatchTranslationStatus?`<p class="mobile-hint" role="status">${escapeHTML(mobileMatchTranslationStatus)}</p>`:""}
       ${report.missing.length?`<div class="mobile-match-missing"><strong>未找到对应素材</strong>${report.missing.map(item=>`<div>⚠ ${escapeHTML(item.label)}：${escapeHTML(item.reason)}</div>`).join("")}</div>`:""}
       ${matches.map(item=>{
         const asset=item.asset,id=String(asset.id),checked=mobileMatchSelection.has(id);
         const label=item.kind==="images"?"图片 · "+(asset.group==="props"?"道具":asset.group==="scene"?"场景":"人物"):"音频 · 参考音频";
         return `<div class="mobile-match-row">${item.kind==="images"?`<img src="${escapeHTML(mediaURL(asset.file))}" alt="">`:'<span class="mobile-audio-symbol">♫</span>'}
-          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${escapeHTML(item.reference?.label || label)} · ${item.match.method === "semantic" ? "词义候选 " + Math.round(item.match.confidence * 100) + "% · 命中：" : item.match.method === "fuzzy" ? "疑似匹配 " + Math.round(item.match.confidence * 100) + "% · " : "精确匹配 · "}候选词：${escapeHTML(item.match.term)}</small>
-          ${(item.match.method === "fuzzy" || item.match.method === "semantic") && item.reference?.identity ? `<button type="button" class="mobile-secondary" data-confirm-mobile-alias="${escapeHTML(id)}" data-alias-kind="${item.kind}" data-alias-value="${escapeHTML(item.reference.identity)}">确认对应关系并记住</button>` : ""}
+          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${escapeHTML(item.reference?.label || label)} · ${item.match.method === "translation" ? "DeepL 翻译候选 " + Math.round(item.match.confidence * 100) + "% · " : item.match.method === "semantic" ? "词义候选 " + Math.round(item.match.confidence * 100) + "% · 命中：" : item.match.method === "fuzzy" ? "疑似匹配 " + Math.round(item.match.confidence * 100) + "% · " : "精确匹配 · "}候选词：${escapeHTML(item.match.term)}</small>
+          ${(item.match.method === "fuzzy" || item.match.method === "semantic" || item.match.method === "translation") && item.reference?.identity ? `<button type="button" class="mobile-secondary" data-confirm-mobile-alias="${escapeHTML(id)}" data-alias-kind="${item.kind}" data-alias-value="${escapeHTML(item.reference.identity)}">确认对应关系并记住</button>` : ""}
           </span>
           <input type="checkbox" data-mobile-match-choice="${escapeHTML(id)}" ${checked?"checked":""}>
         </div>`;
@@ -918,9 +957,11 @@ function renderSegmentsPanel() {
     activeSegment=Number(button.dataset.selectMobileSegment);mobileMatchOpen=false;mobileMatchSelection.clear();syncActiveSelection();scheduleSave();renderPanel();
   }));
   editorContent.querySelector("#match-mobile-assets")?.addEventListener("click",()=>{
-    mobileMatchOpen=true;mobileMatchSelection.clear();
-    for(const item of buildAssetMatchReport(segment.prompt,images(),audios()).matches)mobileMatchSelection.add(String(item.asset.id));
+    mobileMatchOpen=true;mobileMatchSelection.clear();mobileMatchTranslations={};mobileMatchTranslationPrompt=String(segment.prompt||"");mobileMatchTranslationStatus="";
+    const report=buildAssetMatchReport(segment.prompt,images(),audios());
+    for(const item of report.matches)mobileMatchSelection.add(String(item.asset.id));
     renderPanel();
+    void requestMissingAssetTranslations(report,String(segment.prompt||""));
   });
   editorContent.querySelector("#close-mobile-asset-match")?.addEventListener("click",()=>{
     mobileMatchOpen=false;mobileMatchSelection.clear();renderPanel();
@@ -1530,6 +1571,13 @@ function renderSettingsPanel() {
       <label class="mobile-field">高分辨率采样步数<input id="second-pass-steps" type="number" min="1" max="200" step="1" value="${Math.max(1,Math.floor(Number(currentState.secondPassHighSteps)||4))}"></label>
       <p class="mobile-hint">模型名称需与电脑端已安装的放大模型一致。</p>
     </section>
+    <section class="mobile-card"><div class="mobile-card-heading"><h3>云端翻译（DeepL）</h3><span>仅本地未匹配时调用</span></div>
+      <label class="mobile-switch"><input id="translation-enabled" type="checkbox"><span>启用云端翻译兜底</span></label>
+      <label class="mobile-field">DeepL API Key<input id="translation-api-key" type="password" autocomplete="off" maxlength="512" placeholder="粘贴 API Key；留空则保留已保存的密钥"></label>
+      <p class="mobile-hint">密钥只保存在电脑端，不会发送到手机网页。官方申请入口：<a href="https://www.deepl.com/en/developers" target="_blank" rel="noopener">DeepL API for Developers</a>。免费额度和计划以 DeepL 账户页面为准。</p>
+      <div class="mobile-field-row"><button type="button" class="mobile-secondary" id="save-translation-settings">保存翻译设置</button><button type="button" class="mobile-secondary" id="test-translation">测试翻译</button></div>
+      <p class="mobile-hint" id="translation-settings-status" role="status">正在读取翻译配置…</p>
+    </section>
     <section class="mobile-card"><div class="mobile-card-heading"><h3>同步状态</h3><span>实时连接</span></div>
       <p class="mobile-settings-status">${conflict?"存在冲突，已暂停同步":dirty?"有待保存的修改":"连接正常"}</p>
       <p class="mobile-hint">当前版本：${revision}<br>节点标识：<code>${escapeHTML(nodeUuid||"未知")}</code></p>
@@ -1547,6 +1595,60 @@ function renderSettingsPanel() {
   });
   editorContent.querySelector("#second-pass-steps").addEventListener("change",event=>{
     currentState.secondPassHighSteps=Math.max(1,Math.min(200,Math.floor(Number(event.target.value)||1)));scheduleSave();
+  });
+  const translationEnabled = editorContent.querySelector("#translation-enabled");
+  const translationKey = editorContent.querySelector("#translation-api-key");
+  const translationStatus = editorContent.querySelector("#translation-settings-status");
+  const setTranslationStatus = value => { if (translationStatus) translationStatus.textContent = value; };
+  if (translationEnabled && translationKey && translationStatus) {
+    fetch(API_ROOT + "/translation/settings", { headers: { Authorization: "Bearer " + sessionToken }, cache: "no-store" })
+      .then(response => response.json().then(payload => ({ response, payload })))
+      .then(({ response, payload }) => {
+        if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
+        translationEnabled.checked = !!payload.enabled;
+        setTranslationStatus(payload.configured
+          ? "DeepL 已配置 · 本地翻译记忆 " + (payload.cached_count || 0) + " 条"
+          : "尚未配置 API Key；可以先申请 DeepL API Key 再填写。");
+      })
+      .catch(error => setTranslationStatus("读取配置失败：" + error.message));
+  }
+  editorContent.querySelector("#save-translation-settings")?.addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    setTranslationStatus("正在保存到电脑端…");
+    try {
+      const response = await fetch(API_ROOT + "/translation/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + sessionToken },
+        body: JSON.stringify({ enabled: !!translationEnabled?.checked, api_key: translationKey?.value || "" })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
+      if (translationKey) translationKey.value = "";
+      setTranslationStatus(payload.configured
+        ? "已保存。DeepL " + (payload.enabled ? "已启用" : "已关闭") + "；密钥保存在电脑端。"
+        : "设置已保存，但还没有 API Key。");
+    } catch (error) {
+      setTranslationStatus("保存失败：" + error.message);
+    } finally { button.disabled = false; }
+  });
+  editorContent.querySelector("#test-translation")?.addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    setTranslationStatus("正在测试 DeepL 接口…");
+    try {
+      const response = await fetch(API_ROOT + "/translation/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + sessionToken },
+        body: JSON.stringify({ references: [{ identity: "Wine-Red Driver's License", description: "A driving permit card" }] })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
+      const item = payload.translations?.["wine red driver s license"];
+      setTranslationStatus(item?.translated ? "测试成功：" + item.translated : "接口已响应，但没有返回测试译文。");
+    } catch (error) {
+      setTranslationStatus("测试失败：" + error.message + (error.message === "deepl_not_configured_or_disabled" ? "；请先填写 API Key、启用并保存。" : ""));
+    } finally { button.disabled = false; }
   });
   editorContent.querySelector("#save-now").addEventListener("click",()=>{
     if(conflict){feedback("当前存在同步冲突，请重新配对。","error");return;}
