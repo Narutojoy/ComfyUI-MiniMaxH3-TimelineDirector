@@ -1081,7 +1081,7 @@ function renderSegmentsPanel() {
     if(segmentDurationParseTimer)clearTimeout(segmentDurationParseTimer);
     segmentDurationParseTimer=setTimeout(()=>{
       segmentDurationParseTimer=0;
-      if(activeSegment!==Number(currentState?.segmentConfig?.activeIndex??activeSegment))return;
+      if(!editorContent.contains(segmentPromptInput)||selectedSegment()!==segment)return;
       const seconds=extractDetailedDescriptionDuration(segmentPromptInput.value);
       if(seconds===null)return;
       const durationInput=editorContent.querySelector("#segment-duration");
