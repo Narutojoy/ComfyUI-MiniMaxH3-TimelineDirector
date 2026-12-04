@@ -1,6 +1,6 @@
 # 移动导演台 V2：独立运行架构方案
 
-状态：架构设计 + Phase A 快照基础设施首版已提交；尚未完成本机 ComfyUI 实测。
+状态：Phase A 快照基础设施已完成用户本机重启/重新配对验收；Phase B 服务端直接提交与定向中断首版已提交，尚待本机执行验收。
 
 目标：ComfyUI 主力电脑保持运行时，手机可在笔记本浏览器关闭后继续编辑 Director 状态、提交工作流、停止任务并查看队列与分段进度。笔记本和手机始终是平等客户端，服务端是状态与执行事实的权威来源。
 
@@ -144,3 +144,14 @@ V2 将保存拆分为两个明确动作：
 - 快照文件可跨 ComfyUI 重启和插件更新保留，但配对 session/token 仍在内存中；重启后需要重新配对才能访问快照。
 - 尚未在用户本机实测，需先确认序列化后的 UUID、节点 ID 与 API prompt 映射正确，再进入 Phase B。
 - 多个 Director 节点场景下，快照绑定 UUID 对应的具体节点，不假定整张图只有一个 Planner。
+
+## 13. Phase B 首版实现记录（已提交，待本机验收）
+
+- 新增 `mobile_execution.py`，注册 Bearer 会话授权的 `POST /minimax_h3_timeline/mobile/run` 与 `POST /minimax_h3_timeline/mobile/interrupt`。
+- 运行端点从持久化快照读取完整 API prompt 图，校验 node_uuid、执行节点类型及 snapshot_revision；在内存副本中用会话当前 Director state 更新 Planner 的 `inputs.timeline_data`，并同步 `generation_seconds`，不改写持久化快照。
+- 运行提交复用本机已核对的 ComfyUI 原生处理关键路径：`trigger_on_prompt()`、`node_replace_manager.apply_replacements()`、`execution.validate_prompt()`，验证成功后按原生六字段队列项交给 `prompt_queue.put()`。
+- 对 Director state revision 做提交前与验证后的双重检查；run request 使用 request_id 幂等映射，避免网络重试重复入队。
+- 中断端点只允许操作当前配对 session 自己提交的 prompt_id；运行任务使用 `interrupt_if_running(prompt_id)` 精确中断，待执行任务则按 prompt_id 从队列移除，不调用全局无目标中断。
+- 手机端运行/停止按钮已改为直接调用服务端 HTTP 端点；WebSocket 继续用于编辑状态同步和服务端事件广播。电脑网页不再是运行/停止的必要中继。手机端保存原生 ComfyUI 工作流仍需要桌面端，后续按保存语义单独处理。
+- 以上是首版代码审查结论，不等于实机运行通过。尚未在用户本机加载插件或提交实际 H3 任务；必须先用小型/可控工作流验证 prompt validation、入队、任务归属和定向停止。
+- 当前还没有完成服务端执行生命周期、全局队列变化监听及 H3 分段进度路由；这些属于 Phase C，不能把“已入队”误认为已完成完整进度同步。
