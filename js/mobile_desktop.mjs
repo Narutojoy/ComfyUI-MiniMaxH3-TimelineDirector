@@ -525,6 +525,10 @@ export function attachMobilePairing(ui) {
               applyRemote(message);
               setStatus("手机端修改已同步到电脑。");
             }
+          } else if (message.type === "execution_status") {
+            const percent = Number.isFinite(Number(message.percent)) ? " · 采样 " + Math.round(Number(message.percent)) + "%" : "";
+            const labels = { queued: "手机端任务已排队", running: "手机端任务执行中", stopping: "手机端任务正在停止", completed: "手机端任务已完成", failed: "手机端任务失败", interrupted: "手机端任务已停止" };
+            setStatus((labels[message.status] || "手机端任务状态更新") + percent + (message.message ? " · " + String(message.message).slice(0, 160) : ""));
           } else if (message.type === "run_request" || message.type === "interrupt_request" || message.type === "save_request") {
             void handleMobileCommand(message);
           }
