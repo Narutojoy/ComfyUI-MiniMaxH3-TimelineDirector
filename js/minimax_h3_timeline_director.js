@@ -1826,7 +1826,7 @@ class TimelineDirectorUI {
     }).join('');
     const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
     panel.hidden=false;
-    panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（按提示词出现顺序）</span><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${missingHTML?`<div class="m3td-match-missing"><strong>未找到对应素材</strong>${missingHTML}</div>`:""}${rows.length?`<div class="m3td-match-list">${imageRows.length?renderRows(imageRows):''}${audioRows.length?renderRows(audioRows):''}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">不会覆盖当前分段已有素材；图片最多 9 个，音频最多 3 个。</span></div>`;
+    panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（按提示词出现顺序）</span><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${missingHTML?`<div class="m3td-match-missing"><strong>未找到对应素材</strong>${missingHTML}</div>`:""}${rows.length?`<div class="m3td-match-list">${renderRows(rows)}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">不会覆盖当前分段已有素材；图片最多 9 个，音频最多 3 个。</span></div>`;
     panel.querySelector('[data-match-close]').onclick=()=>{panel.hidden=true;};
     panel.querySelector('[data-match-add]')?.addEventListener('click',()=>{
       const current=this.state.segmentConfig.segments[index];if(!current)return;
