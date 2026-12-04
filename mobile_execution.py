@@ -291,6 +291,7 @@ async def mobile_run(request: web.Request) -> web.Response:
             if len(session.run_requests) > 128:
                 session.run_requests.pop(next(iter(session.run_requests)))
             session.active_prompt_id = prompt_id
+            session.sampler_progress = {}
             session.execution_status = {
                 "type": "execution_status",
                 "status": "queued",
