@@ -11,7 +11,7 @@ from typing import Any
 import asyncio
 from aiohttp import web
 import execution
-from comfy_execution.progress import ProgressHandler
+from comfy_execution.progress import ProgressHandler, get_progress_state
 from server import PromptServer
 
 from .mobile_snapshot import _locks as _snapshot_locks, _snapshot_path
@@ -20,19 +20,30 @@ from .mobile_sync import _broadcast, _get_session, _lock, _sessions, _valid_stat
 log = logging.getLogger("MiniMaxH3TimelineDirector.MobileExecution")
 MAX_COMMAND_BYTES = 4096
 
-# Per-prompt sampler accounting. Only nodes whose API class identifies them
-# as samplers contribute; VAE, decode, mux and file-save progress is ignored.
+# Per-prompt sampler accounting. VAE, decode, mux and file-save progress is ignored.
+# Finite Segment Sampler expands at runtime, so its actual sampler children are
+# discovered through ComfyUI's DynamicPrompt parent-node relationship.
 _sampler_nodes_by_prompt: dict[str, set[str]] = {}
 _sampler_values_by_prompt: dict[str, dict[str, tuple[float, float]]] = {}
+_finite_sampler_parents_by_prompt: dict[str, set[str]] = {}
+_EXPANDED_SAMPLER_TYPES = {
+    "SamplerCustomAdvanced",
+    "MiniMaxH3TimelineSelfLiftSampler",
+}
 
 
 def _register_sampler_nodes(prompt_id: str, prompt: dict[str, Any]) -> None:
     sampler_steps: dict[str, float] = {}
+    finite_parents: set[str] = set()
     for node_id, node in prompt.items():
         if not isinstance(node, dict):
             continue
         class_type = node.get("class_type")
         if not isinstance(class_type, str):
+            continue
+        node_key = str(node_id)
+        if class_type == "MiniMaxH3FiniteSegmentSampler":
+            finite_parents.add(node_key)
             continue
         # Count only nodes that perform sampling. Do not include sampler
         # selector/helper nodes whose names also contain "sampler".
@@ -41,13 +52,15 @@ def _register_sampler_nodes(prompt_id: str, prompt: dict[str, Any]) -> None:
         inputs = node.get("inputs")
         steps = inputs.get("steps") if isinstance(inputs, dict) else None
         if isinstance(steps, (int, float)) and not isinstance(steps, bool) and steps > 0:
-            sampler_steps[str(node_id)] = float(steps)
+            sampler_steps[node_key] = float(steps)
         else:
-            sampler_steps[str(node_id)] = 0.0
+            sampler_steps[node_key] = 0.0
     sampler_ids = set(sampler_steps)
     _sampler_nodes_by_prompt[prompt_id] = sampler_ids
+    _finite_sampler_parents_by_prompt[prompt_id] = finite_parents
     # Preseed known step counts so the first sampler does not temporarily
-    # report 100% before a later sampler node starts.
+    # report 100% before a later sampler node starts. Expanded finite-sampler
+    # children are preseeded together when the first child reports progress.
     _sampler_values_by_prompt[prompt_id] = {
         node_id: (0.0, steps) for node_id, steps in sampler_steps.items() if steps > 0
     }
@@ -55,6 +68,7 @@ def _register_sampler_nodes(prompt_id: str, prompt: dict[str, Any]) -> None:
         oldest = next(iter(_sampler_nodes_by_prompt))
         _sampler_nodes_by_prompt.pop(oldest, None)
         _sampler_values_by_prompt.pop(oldest, None)
+        _finite_sampler_parents_by_prompt.pop(oldest, None)
 
 
 class _MobileSamplerProgressHandler(ProgressHandler):
@@ -85,10 +99,6 @@ def _deliver_sampler_progress(prompt_id: str, node_id: str, value: float, max_va
 
     if not isinstance(prompt_id, str) or not prompt_id:
         return
-    sampler_ids = _sampler_nodes_by_prompt.get(prompt_id)
-    node_key = str(node_id)
-    if not sampler_ids or node_key not in sampler_ids:
-        return
     try:
         value = float(value)
         max_value = float(max_value)
@@ -97,8 +107,53 @@ def _deliver_sampler_progress(prompt_id: str, node_id: str, value: float, max_va
     if not (max_value > 0):
         return
 
-    # Combine sampler nodes as one weighted sequence. A 6-step sampler
-    # followed by a 2-step sampler reports 2/8 ... 8/8 without resetting.
+    sampler_ids = _sampler_nodes_by_prompt.get(prompt_id)
+    if sampler_ids is None:
+        return
+    node_key = str(node_id)
+
+    # MiniMaxH3FiniteSegmentSampler expands into ephemeral graph nodes. Their
+    # IDs are runtime-generated, so resolve ownership via ComfyUI's supported
+    # DynamicPrompt API rather than guessing an ID prefix.
+    if node_key not in sampler_ids:
+        finite_parents = _finite_sampler_parents_by_prompt.get(prompt_id, set())
+        if not finite_parents:
+            return
+        try:
+            registry = get_progress_state()
+            dynprompt = getattr(registry, "dynprompt", None)
+            if getattr(registry, "prompt_id", None) != prompt_id or dynprompt is None:
+                return
+            parent_id = dynprompt.get_parent_node_id(node_key)
+            if parent_id not in finite_parents:
+                return
+            current_node = dynprompt.get_node(node_key)
+            if current_node.get("class_type") not in _EXPANDED_SAMPLER_TYPES:
+                return
+
+            # The finite sampler expands every enabled segment in one graph.
+            # Register all of its sampler children now, before counting the
+            # first callback, so the progress denominator includes every
+            # segment from the outset (not only the currently running one).
+            values = _sampler_values_by_prompt.setdefault(prompt_id, {})
+            for candidate_id in dynprompt.all_node_ids():
+                if dynprompt.get_parent_node_id(candidate_id) != parent_id:
+                    continue
+                candidate = dynprompt.get_node(candidate_id)
+                if candidate.get("class_type") not in _EXPANDED_SAMPLER_TYPES:
+                    continue
+                candidate_key = str(candidate_id)
+                sampler_ids.add(candidate_key)
+                if candidate_key not in values or values[candidate_key][1] <= 0:
+                    values[candidate_key] = (0.0, max_value)
+        except Exception:
+            log.debug("Unable to resolve expanded finite sampler progress node %s", node_key, exc_info=True)
+            return
+        if node_key not in sampler_ids:
+            return
+
+    # Combine sampler nodes as one weighted sequence. SelfLift's low/high
+    # callbacks already use one continuous step index and one full-step maximum.
     values = _sampler_values_by_prompt.setdefault(prompt_id, {})
     previous = values.get(node_key)
     # Keep a graph-derived maximum when available. Progress callbacks can
