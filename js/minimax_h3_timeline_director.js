@@ -2,7 +2,7 @@ import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 import { createWindows, editWindow, minimumAlignedLength, nearestOverlap, applyGlobalOverlapFrames, setWindowContributionDuration } from "./segment_windows.mjs";
 import { attachMobilePairing } from "./mobile_desktop.mjs?v=20261204-08";
-import { buildAssetMatches } from "./asset_matcher.mjs";
+import { buildAssetMatches } from "./asset_matcher.mjs?v=20261204-09";
 
 const TIMELINE_NODE_NAMES = new Set(["MiniMaxH3TimelinePlanner", "MiniMaxH3TimelineDirector"]);
 const STYLE_ID = "m3td-style";
