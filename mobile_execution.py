@@ -235,6 +235,8 @@ async def mobile_status(request: web.Request) -> web.Response:
         "queue_running": [item for raw in running if (item := _queue_item(raw))],
         "queue_pending": [item for raw in pending if (item := _queue_item(raw))],
     }
+    previous_queue_status = session.queue_status
+    previous_execution_status = dict(session.execution_status)
 
     owned_running = []
     owned_pending = []
@@ -288,6 +290,11 @@ async def mobile_status(request: web.Request) -> web.Response:
                 "prompt_id": prompt_id,
             }
             session.active_prompt_id = ""
+    session.queue_status = queue_status
+    if queue_status != previous_queue_status:
+        await _broadcast(session, {"type": "queue_status", **queue_status})
+    if session.execution_status != previous_execution_status:
+        await _broadcast(session, session.execution_status)
     return web.json_response({
         "node_uuid": session.node_uuid,
         "revision": session.revision,
