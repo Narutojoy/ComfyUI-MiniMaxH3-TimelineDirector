@@ -1573,16 +1573,9 @@ function renderSettingsPanel() {
     </section>
     <section class="mobile-card"><div class="mobile-card-heading"><h3>云端翻译（Google 主用 / 百度备用）</h3><span>仅本地未匹配时调用</span></div>
       <label class="mobile-switch"><input id="translation-enabled" type="checkbox"><span>启用云端翻译兜底</span></label>
-      <label class="mobile-field">Google Cloud Translation API Key<input id="translation-google-key" type="password" autocomplete="off" maxlength="512" placeholder="粘贴 Google API Key；留空保留已保存密钥"></label>
-      <p class="mobile-hint">主翻译服务：<a href="https://console.cloud.google.com/apis/library/translate.googleapis.com" target="_blank" rel="noopener">Google Cloud Translation API</a>。需要在 Google Cloud 项目中启用 API 并配置结算账户。</p>
-      <label class="mobile-field">百度翻译 APP ID<input id="translation-baidu-appid" type="password" autocomplete="off" maxlength="128" placeholder="百度翻译开放平台 APP ID"></label>
-      <label class="mobile-field">百度翻译密钥<input id="translation-baidu-secret" type="password" autocomplete="off" maxlength="512" placeholder="百度翻译密钥；留空保留已保存密钥"></label>
-      <p class="mobile-hint">备用服务：<a href="https://api.fanyi.baidu.com/" target="_blank" rel="noopener">百度翻译开放平台</a>。Google 请求失败时自动尝试百度。所有密钥只保存在电脑端，不会发送到手机网页。</p>
-      <details><summary>旧版 DeepL 备用配置（可选）</summary>
-        <label class="mobile-field">DeepL API Key<input id="translation-api-key" type="password" autocomplete="off" maxlength="512" placeholder="留空保留旧密钥"></label>
-        <p class="mobile-hint">仅在 Google 和百度都不可用时作为第三备用。</p>
-      </details>
-      <div class="mobile-field-row"><button type="button" class="mobile-secondary" id="save-translation-settings">保存翻译设置</button><button type="button" class="mobile-secondary" id="test-translation">测试翻译</button></div>
+      <p class="mobile-hint">主用：<a href="https://console.cloud.google.com/apis/library/translate.googleapis.com" target="_blank" rel="noopener">Google Cloud Translation</a>；备用：<a href="https://api.fanyi.baidu.com/" target="_blank" rel="noopener">百度翻译开放平台</a>。Google 请求失败时自动尝试百度。</p>
+      <p class="mobile-hint">为保护密钥，Google API Key 和百度 APP ID / 密钥只在电脑端导演台的「找素材 → 云端翻译配置」中填写。手机端不会显示或保存密钥。</p>
+      <div class="mobile-field-row"><button type="button" class="mobile-secondary" id="save-translation-settings">保存启用状态</button><button type="button" class="mobile-secondary" id="test-translation">测试翻译</button></div>
       <p class="mobile-hint" id="translation-settings-status" role="status">正在读取翻译配置…</p>
     </section>
     <section class="mobile-card"><div class="mobile-card-heading"><h3>同步状态</h3><span>实时连接</span></div>
@@ -1604,10 +1597,6 @@ function renderSettingsPanel() {
     currentState.secondPassHighSteps=Math.max(1,Math.min(200,Math.floor(Number(event.target.value)||1)));scheduleSave();
   });
   const translationEnabled = editorContent.querySelector("#translation-enabled");
-  const translationGoogleKey = editorContent.querySelector("#translation-google-key");
-  const translationBaiduAppId = editorContent.querySelector("#translation-baidu-appid");
-  const translationBaiduSecret = editorContent.querySelector("#translation-baidu-secret");
-  const translationKey = editorContent.querySelector("#translation-api-key");
   const translationStatus = editorContent.querySelector("#translation-settings-status");
   const setTranslationStatus = value => { if (translationStatus) translationStatus.textContent = value; };
   if (translationEnabled && translationStatus) {
@@ -1616,9 +1605,9 @@ function renderSettingsPanel() {
       .then(({ response, payload }) => {
         if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
         translationEnabled.checked = !!payload.enabled;
-        setTranslationStatus("Google " + (payload.google_configured ? "已配置" : "未配置") +
-          " · 百度 " + (payload.baidu_configured ? "已配置" : "未配置") +
-          (payload.deepl_configured ? " · DeepL 旧密钥可用" : "") +
+        setTranslationStatus("Google " + (payload.google_configured ? "主用已配置" : "尚未配置") +
+          " · 百度 " + (payload.baidu_configured ? "备用已配置" : "尚未配置") +
+          (payload.deepl_configured ? " · DeepL 第三备用可用" : "") +
           " · 本地翻译记忆 " + (payload.cached_count || 0) + " 条");
       })
       .catch(error => setTranslationStatus("读取配置失败：" + error.message));
@@ -1626,25 +1615,17 @@ function renderSettingsPanel() {
   editorContent.querySelector("#save-translation-settings")?.addEventListener("click", async event => {
     const button = event.currentTarget;
     button.disabled = true;
-    setTranslationStatus("正在保存到电脑端…");
+    setTranslationStatus("正在保存启用状态到电脑端…");
     try {
       const response = await fetch(API_ROOT + "/translation/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + sessionToken },
-        body: JSON.stringify({
-          enabled: !!translationEnabled?.checked,
-          google_api_key: translationGoogleKey?.value || "",
-          baidu_app_id: translationBaiduAppId?.value || "",
-          baidu_secret: translationBaiduSecret?.value || "",
-          api_key: translationKey?.value || ""
-        })
+        body: JSON.stringify({ enabled: !!translationEnabled?.checked })
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
-      [translationGoogleKey, translationBaiduAppId, translationBaiduSecret, translationKey].forEach(input => { if (input) input.value = ""; });
-      setTranslationStatus("已保存到电脑端。Google " + (payload.google_configured ? "主用已配置" : "未配置") +
-        " · 百度 " + (payload.baidu_configured ? "备用已配置" : "未配置") +
-        (payload.deepl_configured ? " · DeepL 第三备用可用" : "") +
+      setTranslationStatus("设置已保存。Google " + (payload.google_configured ? "主用已配置" : "尚未配置") +
+        " · 百度 " + (payload.baidu_configured ? "备用已配置" : "尚未配置") +
         "；" + (payload.enabled ? "云端翻译已启用。" : "云端翻译已关闭。"));
     } catch (error) {
       setTranslationStatus("保存失败：" + error.message);
@@ -1665,7 +1646,7 @@ function renderSettingsPanel() {
       const item = payload.translations?.["wine red driver s license"];
       setTranslationStatus(item?.translated ? "测试成功（" + (payload.provider || "云端") + "）：" + item.translated : "接口已响应，但没有返回测试译文。");
     } catch (error) {
-      setTranslationStatus("测试失败：" + error.message + "。请检查 API Key、启用状态及平台额度。");
+      setTranslationStatus("测试失败：" + error.message + "。请在电脑端配置密钥并检查平台额度。");
     } finally { button.disabled = false; }
   });
   editorContent.querySelector("#save-now").addEventListener("click",()=>{
