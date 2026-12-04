@@ -63,6 +63,7 @@ const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const UPLOAD_SUBFOLDER = "minimax_h3_timeline_director";
 
 let sessionToken = "";
+let persistentAliasesLoading = Promise.resolve();
 let sessionGeneration = 0;
 let currentState = null;
 let revision = 0;
@@ -603,7 +604,7 @@ function connectEvents(token) {
       }
       reconnectDelay = 1000;
       nodeUuid = message.node_uuid || nodeUuid;
-      void loadPersistentAssetAliases(token);
+      persistentAliasesLoading = loadPersistentAssetAliases(token);
       if (message.execution_status?.status) receiveExecutionStatus(message.execution_status);
       setConnected(true, "手机已直接连接 ComfyUI 服务端；电脑网页可离线。");
       feedback("连接成功，手机端编辑已启用。", "success");
@@ -1327,7 +1328,8 @@ function renderAssetsPanel() {
     const asset=audios().find(item=>String(item.id)===input.dataset.renameAudio);
     if(asset){asset.name=input.value.trim()||asset.name;scheduleSave();renderPanel();}
   }));
-  editorContent.querySelectorAll("[data-edit-mobile-alias]").forEach(button=>button.addEventListener("click",()=>{
+  editorContent.querySelectorAll("[data-edit-mobile-alias]").forEach(button=>button.addEventListener("click",async()=>{
+    await persistentAliasesLoading;
     const kind=button.dataset.editMobileAlias,id=String(button.dataset.assetId);
     const asset=(kind==="images"?images():audios()).find(item=>String(item.id)===id);
     if(!asset)return;
