@@ -87,7 +87,7 @@ def _write_store(value: dict[str, Any]) -> None:
 
 def _normal(value: str) -> str:
     import re
-    return re.sub(r"\\s+", " ", re.sub(r"[^\\w]+", " ", value.casefold(), flags=__import__("re").UNICODE)).strip()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", value.casefold(), flags=__import__("re").UNICODE)).strip()
 
 
 def _cache_key(identity: str, description: str) -> str:
