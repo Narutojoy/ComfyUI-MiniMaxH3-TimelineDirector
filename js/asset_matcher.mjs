@@ -189,6 +189,7 @@ function semanticScore(referenceText, asset, kind) {
     const escaped = entry.en.replace(/[.*+?^$()|[\]\\]/g, "\\function legacyReport(prompt, images, audios) {");
     if (!new RegExp("(?:^| )" + escaped + "(?:$| )", "i").test(source)) continue;
     if (entry.group !== group) continue;
+    if (entry.en === "dormant" && /(?:^| )dormant form(?:$| )/i.test(source)) continue;
     totalWeight += entry.weight;
     const found = entry.zh.find(term => assetText.includes(normalizeMatchText(term)));
     if (found) {
