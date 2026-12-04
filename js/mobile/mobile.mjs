@@ -1,5 +1,5 @@
 import { createWindows, setWindowContributionDuration, applyGlobalOverlapFrames, editWindow } from "../segment_windows.mjs";
-import { buildAssetMatches } from "../asset_matcher.mjs?v=20261204-10";
+import { buildAssetMatchReport } from "../asset_matcher.mjs?v=20261204-12";
 
 const helpDialog = document.querySelector("#connect-dialog");
 const pairInput = document.querySelector("#pair-code");
@@ -774,16 +774,20 @@ function incomingOverlapFrames(index) {
 
 function renderMobileAssetMatchPanel(segment) {
   if (!mobileMatchOpen) return "";
-  const matches = buildAssetMatches(String(segment?.prompt || ""), images(), audios());
+  const report = buildAssetMatchReport(String(segment?.prompt || ""), images(), audios());
+  const matches = report.matches;
   if (!matches.length) return `
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配结果</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
-      <p class="mobile-hint">没有找到匹配项。请先给素材设置匹配词，支持中文名称和英文关键词。</p>
+      <p class="mobile-hint">没有匹配到现有素材。</p>
+      ${report.missing.length?`<div class="mobile-match-missing"><strong>未找到对应素材</strong>${report.missing.map(item=>`<div>⚠ ${escapeHTML(item.label)}：${escapeHTML(item.reason)}</div>`).join("")}</div>`:""}
+      <p class="mobile-hint">可以给素材补充中英文匹配词后再试。</p>
     </section>`;
   return `
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配推荐（${matches.length}）</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
-      <p class="mobile-hint">根据本段提示词与素材匹配词推荐。勾选后确认添加，不会覆盖已有素材。</p>
+      <p class="mobile-hint">按素材在提示词中首次出现的位置排序。勾选后确认添加，不会覆盖已有素材。</p>
+      ${report.missing.length?`<div class="mobile-match-missing"><strong>未找到对应素材</strong>${report.missing.map(item=>`<div>⚠ ${escapeHTML(item.label)}：${escapeHTML(item.reason)}</div>`).join("")}</div>`:""}
       ${matches.map(item=>{
         const asset=item.asset,id=String(asset.id),checked=mobileMatchSelection.has(id);
         const label=item.kind==="images"?"图片 · "+(asset.group==="props"?"道具":asset.group==="scene"?"场景":"人物"):"音频 · 参考音频";
@@ -862,7 +866,7 @@ function renderSegmentsPanel() {
   }));
   editorContent.querySelector("#match-mobile-assets")?.addEventListener("click",()=>{
     mobileMatchOpen=true;mobileMatchSelection.clear();
-    for(const item of buildAssetMatches(segment.prompt,images(),audios()))mobileMatchSelection.add(String(item.asset.id));
+    for(const item of buildAssetMatchReport(segment.prompt,images(),audios()).matches)mobileMatchSelection.add(String(item.asset.id));
     renderPanel();
   });
   editorContent.querySelector("#close-mobile-asset-match")?.addEventListener("click",()=>{
