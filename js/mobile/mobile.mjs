@@ -160,19 +160,14 @@ async function requestWorkflowSave() {
   if (!sessionToken || pendingCommandId || workflowExportInFlight || mobileRunQueue.length || runDispatchInFlight) return;
   workflowExportInFlight = true;
   if (saveWorkflowButton) saveWorkflowButton.disabled = true;
-  setRunStatus("正在保存工作流", "正在同步手机端修改，并直接写入电脑 ComfyUI 的 workflows 目录…");
+  setRunStatus("正在保存原工作流", "正在同步手机端修改，并请求 ComfyUI 保存当前打开的工作流；原文件名保持不变…");
   try {
     await flushStateBeforeCommand();
-    const response = await fetch(API_ROOT + "/workflow/save", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + sessionToken },
-      cache: "no-store",
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok || !payload.ok) {
-      throw new Error(payload.error || payload.message || ("保存工作流失败 HTTP " + response.status));
-    }
-    setRunStatus("工作流已保存到电脑", "已写入 ComfyUI 用户工作流目录：" + payload.saved_to + "；手机不会下载文件。");
+    // The desktop ComfyUI workflow manager knows the active workflow's real
+    // path and filename. Let its native Save command persist the updated graph
+    // instead of writing a UUID-named duplicate into userdata/workflows.
+    sendRunCommand("save_request");
+    setRunStatus("正在等待保存", "电脑端正在使用 ComfyUI 原生保存命令更新当前工作流文件…");
   } catch (error) {
     setRunStatus("保存失败", error.message);
   } finally {
