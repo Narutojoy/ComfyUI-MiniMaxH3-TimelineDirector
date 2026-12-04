@@ -44,6 +44,9 @@ async function uploadWorkflowSnapshot(token, ui) {
     });
     const result = await response.json();
     if (!response.ok) {
+      if (response.status === 409 && result.error === "workflow_target_changed_repair_required") {
+        throw new Error("检测到当前工作流文件与配对时不同。为防止手机保存覆盖错误文件，请在电脑端重新配对。");
+      }
       if (response.status === 409) throw new Error('工作流快照版本冲突，请重新同步后再试');
       throw new Error(result.error || ('上传快照失败 HTTP ' + response.status));
     }
