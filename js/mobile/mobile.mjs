@@ -78,6 +78,7 @@ let mobileMatchTranslationPrompt = "";
 let mobileMatchTranslationStatus = "";
 let activeSegment = 0;
 let rememberedSegmentPromptScrollTop = 0;
+let segmentDurationParseTimer = 0;
 const rememberedPickerScrollLeftByPanel = { segments: 0, assets: 0 };
 let executingSegmentIndex = null;
 let selectedVideoId = "";
@@ -108,6 +109,20 @@ const groups = () => currentState?.segmentConfig?.groups || [];
 const images = () => currentState?.images || [];
 const audios = () => currentState?.audios || [];
 const videos = () => currentState?.videoClips || [];
+
+function extractDetailedDescriptionDuration(promptText) {
+  const source = String(promptText || "");
+  const section = source.match(/(?:^|\\n)detailed_description\\s*:\\s*([\\s\\S]*?)(?=\\n[A-Za-z_][\\w-]*\\s*:\\s*(?:\\n|$)|$)/i)?.[1];
+  if (!section) return null;
+  const ranges = Array.from(section.matchAll(/\\[\\s*(\\d+(?:\\.\\d+)?)\\s*s\\s*[-–—]\\s*(\\d+(?:\\.\\d+)?)\\s*s\\s*\\]/gi),
+    match => ({ start: Number(match[1]), end: Number(match[2]) }));
+  if (!ranges.length || ranges.some(range => !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end <= range.start)) return null;
+  const start = Math.min(...ranges.map(range => range.start));
+  const end = Math.max(...ranges.map(range => range.end));
+  const duration = end - start;
+  return duration > 0 && duration <= 3600 ? duration : null;
+}
+
 const mediaURL = file => { const parts=String(file||"").replace(/\\/g,"/").split("/"); const filename=parts.pop(); const params=new URLSearchParams({filename,type:"input"}); if(parts.length)params.set("subfolder",parts.join("/")); return "/view?"+params.toString(); };
 
 function assetAliasKey(kind, asset) {
@@ -1041,7 +1056,11 @@ function renderSegmentsPanel() {
     currentState.segmentConfig.segments=editWindow(segments(),activeSegment,"move",Math.round(requested*24));
     syncActiveSelection();scheduleSave();renderPanel();
   });
+  editorContent.querySelector("#segment-duration").addEventListener("focus",()=>{
+    if(segmentDurationParseTimer){clearTimeout(segmentDurationParseTimer);segmentDurationParseTimer=0;}
+  });
   editorContent.querySelector("#segment-duration").addEventListener("change",event=>{
+    if(segmentDurationParseTimer){clearTimeout(segmentDurationParseTimer);segmentDurationParseTimer=0;}
     const requested=Math.max(5/24,Number(event.target.value)||5);
     if(!Number.isInteger(segment.startFrame)||!Number.isInteger(segment.endFrame)){
       currentState.segmentConfig.segments=createWindows(segments(),currentState.segmentConfig.count,Math.round((currentState.selection?.duration||5)*24),currentState.segmentConfig.globalOverlapFrames||39);
@@ -1056,8 +1075,20 @@ function renderSegmentsPanel() {
   editorContent.querySelector("#segment-enabled").addEventListener("change",event=>{
     segment.enabled=event.target.checked;scheduleSave();renderPanel();
   });
-  editorContent.querySelector("#segment-prompt").addEventListener("input",event=>{
+  const segmentPromptInput=editorContent.querySelector("#segment-prompt");
+  segmentPromptInput.addEventListener("input",event=>{
     segment.prompt=event.target.value;scheduleSave();
+    if(segmentDurationParseTimer)clearTimeout(segmentDurationParseTimer);
+    segmentDurationParseTimer=setTimeout(()=>{
+      segmentDurationParseTimer=0;
+      if(activeSegment!==Number(currentState?.segmentConfig?.activeIndex??activeSegment))return;
+      const seconds=extractDetailedDescriptionDuration(segmentPromptInput.value);
+      if(seconds===null)return;
+      const durationInput=editorContent.querySelector("#segment-duration");
+      if(!durationInput)return;
+      durationInput.value=seconds.toFixed(2);
+      durationInput.dispatchEvent(new Event("change",{bubbles:true}));
+    },350);
   });
   editorContent.querySelector("#global-prompt").addEventListener("input",event=>{
     currentState.globalPrompt=event.target.value;scheduleSave();
