@@ -291,6 +291,49 @@ def _workflow_with_mobile_state(record: dict[str, Any], session) -> dict[str, An
     return workflow
 
 
+@PromptServer.instance.routes.post("/minimax_h3_timeline/mobile/workflow/save")
+async def mobile_workflow_save(request: web.Request) -> web.Response:
+    """Save the latest mobile-edited graph directly into ComfyUI's user workflows."""
+    try:
+        session = await _get_snapshot_session(request)
+    except web.HTTPException:
+        raise
+
+    path = _snapshot_path(session.node_uuid)
+    if not path.is_file():
+        return web.json_response({"error": "workflow_snapshot_missing"}, status=404)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or record.get("node_uuid") != session.node_uuid:
+            raise ValueError("snapshot_identity_mismatch")
+        workflow = _workflow_with_mobile_state(record, session)
+        payload = _json_bytes(workflow)
+
+        # Resolve the current ComfyUI user through its own UserManager. This
+        # keeps multi-user storage correct and prevents writing outside userdata.
+        user_manager = getattr(PromptServer.instance, "user_manager", None)
+        get_user_filepath = getattr(user_manager, "get_request_user_filepath", None)
+        if not callable(get_user_filepath):
+            raise ValueError("comfyui_user_workflow_storage_unavailable")
+        relative_path = "workflows/MiniMax_H3_Timeline_Director_" + session.node_uuid[:8] + ".json"
+        destination = get_user_filepath(request, relative_path)
+        if not destination:
+            raise ValueError("comfyui_workflow_save_path_unavailable")
+        destination_path = Path(destination)
+        _atomic_write(destination_path, payload)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        log.exception("Unable to save mobile workflow for %s", session.node_uuid)
+        return web.json_response({"error": str(exc) or "workflow_save_failed"}, status=500)
+
+    log.info("Saved mobile workflow for %s to %s", session.node_uuid, destination_path)
+    return web.json_response({
+        "ok": True,
+        "saved_to": relative_path,
+        "size": len(payload),
+        "updated_at": time.time(),
+    })
+
+
 @PromptServer.instance.routes.get("/minimax_h3_timeline/mobile/workflow/export")
 async def mobile_workflow_export(request: web.Request) -> web.Response:
     try:
