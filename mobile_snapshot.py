@@ -180,13 +180,21 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
     async with lock:
         path = _snapshot_path(session.node_uuid)
         current_revision = 0
+        existing_workflow_path = ""
         if path.exists():
             try:
                 existing = json.loads(path.read_text(encoding="utf-8"))
                 current_revision = int(existing.get("snapshot_revision", 0))
+                existing_workflow_path = str(existing.get("workflow_path") or "")
             except Exception:
                 log.exception("Unable to read existing snapshot metadata for %s", session.node_uuid)
                 return web.json_response({"error": "stored_snapshot_corrupt"}, status=500)
+        # Bind the save target to the first snapshot of this pairing. A copied
+        # Director node can carry the same UUID into another workflow; do not
+        # silently retarget an existing phone session to that different file.
+        # An explicit re-pair creates a fresh session and may register a new path.
+        if existing_workflow_path and existing_workflow_path != workflow_path and session.snapshot_revision > 0:
+            return web.json_response({"error": "workflow_target_changed_repair_required"}, status=409)
         if expected != current_revision:
             return web.json_response({
                 "error": "snapshot_revision_conflict",
