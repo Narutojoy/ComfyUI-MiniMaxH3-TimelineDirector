@@ -220,6 +220,19 @@ export function attachMobilePairing(ui) {
         : undefined,
     });
   };
+  // State updates and commands travel over two different WebSockets
+  // (mobile -> server and server -> desktop). The server can forward a save
+  // command just after broadcasting the new state, before this page's state
+  // message handler has run. Wait briefly for that revision to be applied.
+  const waitForMobileRevision = async targetRevision => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (conflict || revision > targetRevision) return false;
+      if (revision === targetRevision && !localDirty && !pendingTimer && !pushInFlight) return true;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return false;
+  };
   const handleMobileCommand = async message => {
     const requestId = String(message.request_id || "");
     if (!requestId || handledCommands.has(requestId)) return;
@@ -228,7 +241,15 @@ export function attachMobilePairing(ui) {
     const reply = (ok, error = "", extra = {}) =>
       sendMobileEvent({ type: "command_result", request_id: requestId, ok, error, ...extra });
     if (message.type === "save_request") {
-      if (Number(message.revision) !== revision || conflict || localDirty || pendingTimer || pushInFlight) {
+      const targetRevision = Number(message.revision);
+      if (targetRevision > revision) {
+        const caughtUp = await waitForMobileRevision(targetRevision);
+        if (!caughtUp) {
+          reply(false, "desktop_state_not_synced");
+          return;
+        }
+      }
+      if (targetRevision !== revision || conflict || localDirty || pendingTimer || pushInFlight) {
         reply(false, "desktop_state_not_synced");
         return;
       }
