@@ -2,7 +2,7 @@ import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 import { createWindows, editWindow, minimumAlignedLength, nearestOverlap, applyGlobalOverlapFrames, setWindowContributionDuration } from "./segment_windows.mjs";
 import { attachMobilePairing } from "./mobile_desktop.mjs?v=20261204-09";
-import { buildAssetMatchReport } from "./asset_matcher.mjs?v=20261204-18";
+import { buildAssetMatchReport } from "./asset_matcher.mjs?v=20261204-19";
 
 const TIMELINE_NODE_NAMES = new Set(["MiniMaxH3TimelinePlanner", "MiniMaxH3TimelineDirector"]);
 const STYLE_ID = "m3td-style";
@@ -1845,13 +1845,49 @@ class TimelineDirectorUI {
     };
   }
 
+  async translateMissingAssetReferences(report, promptText, segmentIndex) {
+    const references=(report.references||[])
+      .filter(item=>item.status==="missing"&&String(item.identity||"").trim())
+      .map(item=>({identity:item.identity,description:item.description||""}));
+    if(!references.length)return;
+    const uuid=String(this.node.properties?.m3tdMobileUuid||"");
+    let token="";
+    try{token=localStorage.getItem("m3td-mobile-desktop-token:"+uuid)||"";}catch(_){}
+    if(!token)return;
+    this.setStatus("本地词典未找到，正在尝试 DeepL 云端翻译…");
+    try{
+      const response=await fetch(api.apiURL("/minimax_h3_timeline/mobile/translation/translate"),{
+        method:"POST",
+        headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+        body:JSON.stringify({references})
+      });
+      const payload=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(payload.error||("HTTP "+response.status));
+      const current=this.state.segmentConfig.segments[segmentIndex];
+      if(this.assetMatchActiveIndex!==segmentIndex||String(current?.prompt||"")!==promptText)return;
+      this.assetMatchTranslations=payload.translations||{};
+      const translatedReport=buildAssetMatchReport(promptText,this.state.images,this.state.audios,this.assetMatchTranslations);
+      this.assetMatchResults=translatedReport.matches;
+      this.assetMatchSuggestions=translatedReport.suggestions||[];
+      this.assetMatchMissing=translatedReport.missing;
+      this.assetMatchReferences=translatedReport.references||[];
+      this.renderAssetMatchPanel();
+      this.setStatus(Object.keys(this.assetMatchTranslations).length?"DeepL 已返回翻译候选，请核对后再确认记忆。":"DeepL 没有返回可用译文。");
+    }catch(error){
+      this.setStatus("云端翻译暂不可用（"+error.message+"），本地匹配仍可继续。");
+    }
+  }
+
   openAssetMatchPanel(index) {
     const segment=this.state.segmentConfig.segments[index];
     if(!segment)return;
     if(!String(segment.prompt||'').trim()){this.setStatus('当前分段还没有提示词，无法匹配素材');return;}
     this.assetMatchActiveIndex=index;
-    const report=buildAssetMatchReport(segment.prompt,this.state.images,this.state.audios);this.assetMatchResults=report.matches;this.assetMatchSuggestions=report.suggestions||[];this.assetMatchMissing=report.missing;this.assetMatchReferences=report.references||[];
+    this.assetMatchTranslations={};
+    const promptText=String(segment.prompt||"");
+    const report=buildAssetMatchReport(promptText,this.state.images,this.state.audios);this.assetMatchResults=report.matches;this.assetMatchSuggestions=report.suggestions||[];this.assetMatchMissing=report.missing;this.assetMatchReferences=report.references||[];
     this.renderAssetMatchPanel();
+    void this.translateMissingAssetReferences(report,promptText,index);
   }
 
   renderAssetMatchPanel() {
@@ -1869,10 +1905,10 @@ class TimelineDirectorUI {
       const identity=String(reference?.identity||"").trim();
       const aliases=Array.isArray(asset.matchAliases)?asset.matchAliases.map(String):String(asset.matchAliases||"").split(/[,，;；\\n]+/);
       const remembered=!!identity&&aliases.some(value=>value.trim().toLowerCase()===identity.toLowerCase());
-      const learnButton=(match.method==="fuzzy"||match.method==="semantic")&&identity
+      const learnButton=(match.method==="fuzzy"||match.method==="semantic"||match.method==="translation")&&identity
         ? `<button type="button" class="m3td-btn" data-match-learn="${esc(asset.id)}" data-match-kind="${kind}" data-match-identity="${esc(identity)}" ${remembered?"disabled":""}>${remembered?"已记住 ✓":"确认对应关系并记住"}</button>`
         : "";
-      return `<div class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="semantic"?"词义候选 "+Math.round(match.confidence*100)+"% · 命中：":match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small>${learnButton}</span></div>`;
+      return `<div class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="translation"?"DeepL 翻译候选 "+Math.round(match.confidence*100)+"% · ":match.method==="semantic"?"词义候选 "+Math.round(match.confidence*100)+"% · 命中：":match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small>${learnButton}</span></div>`;
     }).join('');
     const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
     panel.hidden=false;
