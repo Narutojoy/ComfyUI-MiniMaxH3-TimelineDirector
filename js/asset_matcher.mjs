@@ -138,6 +138,75 @@ const REQUIREMENT_CUES = [
   { key: "audios", label: "参考音频", patterns: /(?:\b(voice|speaking|says|said|dialogue|dialog|narration|narrator|audio reference)\b|参考音频|说话|台词|旁白|声音)/i }
 ];
 
+
+const SEMANTIC_DICTIONARY = [
+  { en: "ruler", zh: ["尺", "尺子", "量尺"], weight: 3, group: "props" },
+  { en: "jade", zh: ["玉", "玉石"], weight: 3, group: "props" },
+  { en: "pendant", zh: ["玉佩", "吊坠", "挂坠", "佩饰"], weight: 2, group: "props" },
+  { en: "talisman", zh: ["护符", "符", "符箓"], weight: 3, group: "props" },
+  { en: "amulet", zh: ["护符", "玉佩"], weight: 3, group: "props" },
+  { en: "sword", zh: ["剑", "宝剑"], weight: 3, group: "props" },
+  { en: "ring", zh: ["戒", "戒指", "纳物戒"], weight: 3, group: "props" },
+  { en: "mirror", zh: ["镜", "灵镜", "铜镜"], weight: 3, group: "props" },
+  { en: "lamp", zh: ["灯", "灯盏", "油灯"], weight: 3, group: "props" },
+  { en: "bronze", zh: ["青铜", "铜"], weight: 1, group: "props" },
+  { en: "metal", zh: ["金属", "铜", "铁"], weight: 1, group: "props" },
+  { en: "ancient", zh: ["古", "古代", "古老"], weight: 0.5, group: "props" },
+  { en: "dormant form", zh: ["未觉醒", "沉睡形态"], weight: 1, group: "props" },
+  { en: "dormant", zh: ["未觉醒", "沉睡"], weight: 0.7, group: "props" },
+  { en: "washer", zh: ["洗衣机"], weight: 3, group: "props" },
+  { en: "dryer", zh: ["烘干机"], weight: 3, group: "props" },
+  { en: "appliance", zh: ["家电", "电器"], weight: 2, group: "props" },
+  { en: "phone", zh: ["手机", "电话"], weight: 3, group: "props" },
+  { en: "car", zh: ["汽车", "轿车"], weight: 3, group: "props" },
+  { en: "sedan", zh: ["轿车", "汽车"], weight: 3, group: "props" },
+  { en: "workshop", zh: ["维修店", "工作室", "工坊"], weight: 3, group: "scene" },
+  { en: "repair shop", zh: ["维修店", "修理店"], weight: 3, group: "scene" },
+  { en: "restaurant", zh: ["饭店", "餐馆", "餐厅"], weight: 3, group: "scene" },
+  { en: "warehouse", zh: ["仓库"], weight: 3, group: "scene" },
+  { en: "driving school", zh: ["驾校"], weight: 3, group: "scene" },
+  { en: "school", zh: ["学校", "驾校"], weight: 2, group: "scene" },
+  { en: "delivery jacket", zh: ["外卖服", "配送服"], weight: 2, group: "character" },
+  { en: "uniform", zh: ["制服", "工作服"], weight: 1.5, group: "character" },
+  { en: "robe", zh: ["长袍", "道袍", "仙袍"], weight: 2, group: "character" },
+  { en: "ponytail", zh: ["马尾", "高马尾"], weight: 1, group: "character" },
+  { en: "voice", zh: ["声音", "语音"], weight: 2, group: "audios" },
+  { en: "narration", zh: ["旁白", "解说"], weight: 3, group: "audios" },
+  { en: "dialogue", zh: ["台词", "对白"], weight: 2, group: "audios" }
+];
+
+function semanticScore(referenceText, asset, kind) {
+  const source = normalizeMatchText(referenceText);
+  if (!source) return null;
+  const assetText = normalizeMatchText(termsFor(asset).join(" "));
+  if (!assetText) return null;
+  const group = kind === "audios" ? "audios" : (asset.group || "character");
+  const hits = [];
+  let totalWeight = 0;
+  let matchedWeight = 0;
+  for (const entry of SEMANTIC_DICTIONARY) {
+    const escaped = entry.en.replace(/[.*+?^$()|[\]\\]/g, "\\function legacyReport(prompt, images, audios) {");
+    if (!new RegExp("(?:^| )" + escaped + "(?:$| )", "i").test(source)) continue;
+    if (entry.group !== group) continue;
+    totalWeight += entry.weight;
+    const found = entry.zh.find(term => assetText.includes(normalizeMatchText(term)));
+    if (found) {
+      matchedWeight += entry.weight;
+      hits.push(entry.en + "→" + found);
+    }
+  }
+  if (!hits.length || totalWeight <= 0) return null;
+  const confidence = Math.min(0.96, matchedWeight / totalWeight * 0.82 + Math.min(hits.length, 2) * 0.08);
+  return {
+    score: Math.round(confidence * 100),
+    confidence,
+    term: hits.join("、"),
+    index: 0,
+    method: "semantic",
+    hitWords: hits
+  };
+}
+
 function legacyReport(prompt, images, audios) {
   const all = [
     ...(images || []).map(asset => ({ kind: "images", asset })),
@@ -185,19 +254,24 @@ export function buildAssetMatchReport(prompt, images, audios) {
     }
 
     const fuzzyInput = identityText || referenceText;
-    let candidates = pool
+    const fuzzyCandidates = pool
       .map(item => ({ ...item, match: fuzzyScore(fuzzyInput, item.asset) }))
       .filter(item => item.match && item.match.confidence >= (item.match.isCjk ? 0.30 : 0.38))
-      .sort((a, b) => b.match.confidence - a.match.confidence)
-      .slice(0, 3);
-    if (!candidates.length && identityText && ref.description) {
-      candidates = pool
-        .map(item => ({ ...item, match: fuzzyScore(referenceText, item.asset) }))
-        .filter(item => item.match && item.match.confidence >= (item.match.isCjk ? 0.30 : 0.38))
-        .sort((a, b) => b.match.confidence - a.match.confidence)
-        .slice(0, 3);
+      .sort((a, b) => b.match.confidence - a.match.confidence);
+    const semanticCandidates = pool
+      .map(item => ({ ...item, match: semanticScore(referenceText, item.asset, item.kind) }))
+      .filter(item => item.match && item.match.confidence >= 0.28)
+      .sort((a, b) => b.match.confidence - a.match.confidence);
+    const uniqueCandidates = new Map();
+    for (const item of [...fuzzyCandidates, ...semanticCandidates]) {
+      const key = String(item.asset.id ?? item.asset.file ?? item.asset.name);
+      const previous = uniqueCandidates.get(key);
+      if (!previous || item.match.confidence > previous.match.confidence) uniqueCandidates.set(key, item);
     }
-    candidates = candidates.map(item => ({ ...item, reference: ref }));
+    const candidates = [...uniqueCandidates.values()]
+      .sort((a, b) => b.match.confidence - a.match.confidence)
+      .slice(0, 3)
+      .map(item => ({ ...item, reference: ref }));
     report.suggestions.push(...candidates);
     const missing = {
       key: ref.kind,
