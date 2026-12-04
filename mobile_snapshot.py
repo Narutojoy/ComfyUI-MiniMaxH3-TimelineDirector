@@ -9,6 +9,8 @@ import re
 import tempfile
 import time
 import uuid
+import hashlib
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,28 @@ def _snapshot_dir() -> Path:
 
 def _snapshot_path(node_uuid: str) -> Path:
     return _snapshot_dir() / (str(uuid.UUID(node_uuid)) + ".json")
+
+
+def _validate_workflow_path(value: Any) -> str:
+    """Accept only a relative JSON path inside ComfyUI's workflows directory."""
+    if not isinstance(value, str) or not value or len(value) > 1024:
+        raise ValueError("workflow_path_missing_or_invalid")
+    if "\\" in value or value.startswith("/") or "\x00" in value:
+        raise ValueError("workflow_path_missing_or_invalid")
+    parts = value.split("/")
+    if len(parts) < 2 or parts[0] != "workflows" or any(part in {"", ".", ".."} for part in parts):
+        raise ValueError("workflow_path_must_be_inside_workflows")
+    if not value.lower().endswith(".json"):
+        raise ValueError("workflow_path_must_be_json")
+    return value
+
+
+def _require_desktop_snapshot_writer(request: web.Request, session) -> None:
+    """Only the paired desktop credential may register a filesystem target."""
+    token = _mobile_sync._token_from_request(request)
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    if not secrets.compare_digest(session.token_hash, digest):
+        raise web.HTTPForbidden(text="Only the paired desktop can register the workflow save target")
 
 
 def _json_bytes(value: Any) -> bytes:
@@ -141,6 +165,8 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
     try:
         session = await _get_snapshot_session(request)
         payload = await _read_payload(request)
+        _require_desktop_snapshot_writer(request, session)
+        workflow_path = _validate_workflow_path(payload.get("workflow_path"))
         expected = payload.get("expected_snapshot_revision")
         if not isinstance(expected, int) or isinstance(expected, bool) or expected < 0:
             raise ValueError("expected_snapshot_revision must be a non-negative integer")
@@ -170,6 +196,7 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
         next_revision = current_revision + 1
         record = {
             "node_uuid": session.node_uuid,
+            "workflow_path": workflow_path,
             "planner_node_id": planner_id,
             "execution_node_id": execution_id,
             "node_class_type": node_class_type,
@@ -315,11 +342,13 @@ async def mobile_workflow_save(request: web.Request) -> web.Response:
         get_user_filepath = getattr(user_manager, "get_request_user_filepath", None)
         if not callable(get_user_filepath):
             raise ValueError("comfyui_user_workflow_storage_unavailable")
-        relative_path = "workflows/MiniMax_H3_Timeline_Director_" + session.node_uuid[:8] + ".json"
+        relative_path = _validate_workflow_path(record.get("workflow_path"))
         destination = get_user_filepath(request, relative_path)
         if not destination:
             raise ValueError("comfyui_workflow_save_path_unavailable")
         destination_path = Path(destination)
+        if not destination_path.is_file():
+            raise ValueError("original_workflow_file_not_found")
         _atomic_write(destination_path, payload)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         log.exception("Unable to save mobile workflow for %s", session.node_uuid)
