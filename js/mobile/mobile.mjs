@@ -176,6 +176,7 @@ async function requestWorkflowSave() {
         workflow_path_missing_or_invalid: "没有登记原工作流文件路径，请在电脑端重新配对后再保存。",
         workflow_path_must_be_inside_workflows: "保存目标不在 ComfyUI 工作流目录内，已阻止写入。",
         workflow_path_must_be_json: "原工作流路径不是 JSON 文件，已阻止写入。",
+        workflow_target_changed_repair_required: "检测到当前工作流与配对时不同。为避免覆盖错误文件，请在电脑端重新配对后再保存。",
       };
       throw new Error(result.message || messages[result.error] || result.error || ("保存失败 HTTP " + response.status));
     }
