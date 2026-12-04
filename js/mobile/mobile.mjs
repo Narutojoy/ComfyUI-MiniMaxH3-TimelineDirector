@@ -1074,7 +1074,7 @@ function renderAssetsPanel() {
     const assigned=segment?.images?.some(id=>String(id)===String(asset.id));
     return `<article class="mobile-asset-card">
       <img src="${escapeHTML(mediaURL(asset.file))}" alt="">
-      <div class="mobile-asset-info"><input class="mobile-asset-name" data-rename-image="${escapeHTML(asset.id)}" value="${escapeHTML(asset.name)}" aria-label="图片名称"><small>${category}</small><input class="mobile-asset-alias" data-alias-image="${escapeHTML(asset.id)}" value="${escapeHTML(asset.matchAliases||"")}" placeholder="匹配词：Xiao Jingheng, delivery uniform">
+      <div class="mobile-asset-info"><input class="mobile-asset-name" data-rename-image="${escapeHTML(asset.id)}" value="${escapeHTML(asset.name)}" aria-label="图片名称"><small>${category}</small><button type="button" class="mobile-alias-button" data-edit-mobile-alias="images" data-asset-id="${escapeHTML(asset.id)}">词</button>
         <select data-image-category="${escapeHTML(asset.id)}">${imageCategories.map(([key,label])=>`<option value="${key}" ${(asset.group||"character")===key?"selected":""}>${label}</option>`).join("")}</select>
       </div>
       <label class="mobile-assign"><input type="checkbox" data-assign-image="${escapeHTML(asset.id)}" ${assigned?"checked":""}>加入本段</label>
@@ -1085,7 +1085,7 @@ function renderAssetsPanel() {
     const category=audioCategories.find(([key])=>key===(asset.audioGroup||"ref"))?.[1]||"音频参考";
     const assigned=segment?.audios?.some(id=>String(id)===String(asset.id));
     return `<article class="mobile-asset-card audio-card">
-      <div class="mobile-audio-symbol">♫</div><div class="mobile-asset-info"><input class="mobile-asset-name" data-rename-audio="${escapeHTML(asset.id)}" value="${escapeHTML(asset.name)}" aria-label="音频名称"><small>${category}</small><input class="mobile-asset-alias" data-alias-audio="${escapeHTML(asset.id)}" value="${escapeHTML(asset.matchAliases||"")}" placeholder="匹配词：Xiao Jingheng, male voice">
+      <div class="mobile-audio-symbol">♫</div><div class="mobile-asset-info"><input class="mobile-asset-name" data-rename-audio="${escapeHTML(asset.id)}" value="${escapeHTML(asset.name)}" aria-label="音频名称"><small>${category}</small><button type="button" class="mobile-alias-button" data-edit-mobile-alias="audios" data-asset-id="${escapeHTML(asset.id)}">词</button>
         <select data-audio-category="${escapeHTML(asset.id)}">${audioCategories.map(([key,label])=>`<option value="${key}" ${(asset.audioGroup||"ref")===key?"selected":""}>${label}</option>`).join("")}</select>
         <select data-audio-mode="${escapeHTML(asset.id)}"><option value="reference" ${asset.audioMode!=="locked"?"selected":""}>参考音频</option><option value="locked" ${asset.audioMode==="locked"?"selected":""}>锁定音频</option></select>
       </div>
@@ -1277,13 +1277,13 @@ function renderAssetsPanel() {
     const asset=audios().find(item=>String(item.id)===input.dataset.renameAudio);
     if(asset){asset.name=input.value.trim()||asset.name;scheduleSave();renderPanel();}
   }));
-  editorContent.querySelectorAll("[data-alias-image]").forEach(input=>input.addEventListener("change",()=>{
-    const asset=images().find(item=>String(item.id)===input.dataset.aliasImage);
-    if(asset){asset.matchAliases=input.value.trim();scheduleSave();feedback("图片匹配词已保存。","success");}
-  }));
-  editorContent.querySelectorAll("[data-alias-audio]").forEach(input=>input.addEventListener("change",()=>{
-    const asset=audios().find(item=>String(item.id)===input.dataset.aliasAudio);
-    if(asset){asset.matchAliases=input.value.trim();scheduleSave();feedback("音频匹配词已保存。","success");}
+  editorContent.querySelectorAll("[data-edit-mobile-alias]").forEach(button=>button.addEventListener("click",()=>{
+    const kind=button.dataset.editMobileAlias,id=String(button.dataset.assetId);
+    const asset=(kind==="images"?images():audios()).find(item=>String(item.id)===id);
+    if(!asset)return;
+    const value=prompt("请输入匹配词，中文或英文均可，多个词用逗号分隔。\n例如：Xiao Jingheng, silver-haired man, delivery uniform",String(asset.matchAliases||""));
+    if(value===null)return;
+    asset.matchAliases=value.trim();scheduleSave();feedback("匹配词已保存。","success");renderPanel();
   }));
   editorContent.querySelectorAll("[data-move-image]").forEach(button=>button.addEventListener("click",()=>{
     const list=currentState.images||[],index=list.findIndex(item=>String(item.id)===button.dataset.moveImage);
