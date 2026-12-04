@@ -29,9 +29,9 @@ function scoreOne(prompt, asset) {
     if (term.length < 2) continue;
     const hasCjk = /[\u3400-\u9fff]/.test(term);
     const words = term.split(" ").filter(Boolean);
-    const phraseIndex = normalizedPrompt.indexOf(term);
+    const phraseIndex = (" " + normalizedPrompt + " ").indexOf(" " + term + " ");
     const index = phraseIndex >= 0
-      ? phraseIndex
+      ? Math.max(0, phraseIndex - 1)
       : !hasCjk && words.length > 0 && words.every(word => promptWords.has(word))
         ? Math.min(...words.map(word => normalizedPrompt.indexOf(word)).filter(value => value >= 0))
         : -1;
@@ -56,13 +56,28 @@ function editDistance(a, b) {
 }
 
 function fuzzyScore(referenceText, asset) {
-  const referenceWords = [...new Set(normalizeMatchText(referenceText).split(" ").filter(word => word.length >= 3))];
-  if (!referenceWords.length) return null;
+  const normalizedReference = normalizeMatchText(referenceText);
+  const referenceWords = [...new Set(normalizedReference.split(" ").filter(word => word.length >= 3))];
   let best = null;
   for (const rawTerm of termsFor(asset)) {
     const term = normalizeMatchText(rawTerm);
+    if (/[\u3400-\u9fff]/.test(normalizedReference) && /[\u3400-\u9fff]/.test(term)) {
+      const shorter = normalizedReference.length <= term.length ? normalizedReference : term;
+      const longer = normalizedReference.length > term.length ? normalizedReference : term;
+      let confidence = longer.includes(shorter) ? shorter.length / longer.length : 0;
+      if (!confidence) {
+        const grams = value => new Set(Array.from({ length: Math.max(0, value.length - 1) }, (_, index) => value.slice(index, index + 2)));
+        const left = grams(normalizedReference), right = grams(term);
+        const shared = [...left].filter(value => right.has(value)).length;
+        confidence = left.size + right.size ? (2 * shared) / (left.size + right.size) : 0;
+      }
+      if (shorter.length >= 2 && confidence >= 0.32 && (!best || confidence > best.confidence)) {
+        best = { score: Math.round(confidence * 100), confidence, term: rawTerm, index: 0, method: "fuzzy", hitWords: [shorter] };
+      }
+      continue;
+    }
     const candidateWords = [...new Set(term.split(" ").filter(word => word.length >= 3))];
-    if (!candidateWords.length) continue;
+    if (!candidateWords.length || !referenceWords.length) continue;
     const hits = [];
     for (const word of referenceWords) {
       let nearest = null;
@@ -75,7 +90,7 @@ function fuzzyScore(referenceText, asset) {
     }
     const exactHits = referenceWords.filter(word => candidateWords.includes(word));
     const hitCount = new Set([...exactHits, ...hits.map(hit => hit.word)]).size;
-    if (hitCount < 2) continue;
+    if (hitCount < 2 && !(hitCount === 1 && referenceWords.length <= 2 && referenceWords.some(word => word.length >= 4) && exactHits.length === 1)) continue;
     const coverage = hitCount / referenceWords.length;
     const precision = hitCount / candidateWords.length;
     const score = (2 * coverage * precision) / Math.max(0.001, coverage + precision);
@@ -170,12 +185,19 @@ export function buildAssetMatchReport(prompt, images, audios) {
     }
 
     const fuzzyInput = identityText || referenceText;
-    const candidates = pool
+    let candidates = pool
       .map(item => ({ ...item, match: fuzzyScore(fuzzyInput, item.asset) }))
       .filter(item => item.match && item.match.confidence >= 0.38)
       .sort((a, b) => b.match.confidence - a.match.confidence)
-      .slice(0, 3)
-      .map(item => ({ ...item, reference: ref }));
+      .slice(0, 3);
+    if (!candidates.length && identityText && ref.description) {
+      candidates = pool
+        .map(item => ({ ...item, match: fuzzyScore(referenceText, item.asset) }))
+        .filter(item => item.match && item.match.confidence >= 0.38)
+        .sort((a, b) => b.match.confidence - a.match.confidence)
+        .slice(0, 3);
+    }
+    candidates = candidates.map(item => ({ ...item, reference: ref }));
     report.suggestions.push(...candidates);
     const missing = {
       key: ref.kind,
