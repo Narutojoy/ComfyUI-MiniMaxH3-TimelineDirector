@@ -234,35 +234,57 @@ def _workflow_with_mobile_state(record: dict[str, Any], session) -> dict[str, An
         if isinstance(raw_duration, (int, float)) and not isinstance(raw_duration, bool):
             duration = float(raw_duration)
 
-    widget_names = []
-    for input_item in node.get("inputs", []):
-        if not isinstance(input_item, dict):
-            continue
-        widget = input_item.get("widget")
-        if isinstance(widget, dict):
-            name = str(widget.get("name") or input_item.get("name") or "")
-            if name:
-                widget_names.append(name)
-
     values = node.get("widgets_values")
     named_values = node.get("widgets_values_named")
-    timeline_index = widget_names.index("timeline_data") if "timeline_data" in widget_names else None
-    duration_index = widget_names.index("generation_seconds") if "generation_seconds" in widget_names else None
-
     updated = False
-    if isinstance(values, list):
-        if timeline_index is None or timeline_index >= len(values):
-            raise ValueError("timeline_data_widget_not_found_in_workflow")
-        values[timeline_index] = timeline_json
-        updated = True
-        if duration is not None and duration_index is not None and duration_index < len(values):
-            values[duration_index] = duration
 
+    # Newer ComfyUI graph serializers may store widget values by name. Prefer
+    # that representation because graph input socket metadata is not guaranteed
+    # to include the legacy LiteGraph "widget" descriptor.
     if isinstance(named_values, dict):
         named_values["timeline_data"] = timeline_json
         if duration is not None and "generation_seconds" in named_values:
             named_values["generation_seconds"] = duration
         updated = True
+
+    if isinstance(values, list):
+        widget_names = []
+        for input_item in node.get("inputs", []):
+            if not isinstance(input_item, dict):
+                continue
+            widget = input_item.get("widget")
+            name = (
+                str(widget.get("name") or input_item.get("name") or "")
+                if isinstance(widget, dict)
+                else str(input_item.get("name") or "")
+            )
+            if name:
+                widget_names.append(name)
+
+        timeline_index = widget_names.index("timeline_data") if "timeline_data" in widget_names else None
+        duration_index = widget_names.index("generation_seconds") if "generation_seconds" in widget_names else None
+
+        # ComfyUI's newer io.Schema nodes can serialize the widget array without
+        # legacy per-input widget descriptors. Their visible widget order follows
+        # the declared schema order (force_input sockets are not widgets).
+        if timeline_index is None:
+            schema_widget_orders = {
+                "MiniMaxH3TimelinePlanner": ["width", "height", "generation_seconds", "timeline_data"],
+                "MiniMaxH3TimelineDirector": ["prompt", "width", "height", "generation_seconds", "ref_image_size", "timeline_data"],
+            }
+            schema_order = schema_widget_orders.get(str(record.get("node_class_type") or ""))
+            if schema_order and len(values) >= len(schema_order):
+                timeline_index = schema_order.index("timeline_data")
+                duration_index = schema_order.index("generation_seconds")
+
+        if timeline_index is None or timeline_index >= len(values):
+            if not updated:
+                raise ValueError("timeline_data_widget_not_found_in_workflow")
+        else:
+            values[timeline_index] = timeline_json
+            updated = True
+            if duration is not None and duration_index is not None and duration_index < len(values):
+                values[duration_index] = duration
 
     if not updated:
         raise ValueError("workflow_has_no_serialized_timeline_widget")
