@@ -2,7 +2,7 @@ import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 import { createWindows, editWindow, minimumAlignedLength, nearestOverlap, applyGlobalOverlapFrames, setWindowContributionDuration } from "./segment_windows.mjs";
 import { attachMobilePairing } from "./mobile_desktop.mjs?v=20261204-08";
-import { buildAssetMatchReport } from "./asset_matcher.mjs?v=20261204-12";
+import { buildAssetMatchReport } from "./asset_matcher.mjs?v=20261204-13";
 
 const TIMELINE_NODE_NAMES = new Set(["MiniMaxH3TimelinePlanner", "MiniMaxH3TimelineDirector"]);
 const STYLE_ID = "m3td-style";
@@ -525,8 +525,49 @@ class TimelineDirectorUI {
     this.bindGenerationWidget();
     this.syncGenerationWidget();
     this.render();
+    void this.loadPersistentAssetAliases();
     this.attachGlobalPointerHandlers();
     this.bindExternalFileDrop();
+  }
+
+  async loadPersistentAssetAliases() {
+    const uuid=String(this.node.properties?.m3tdMobileUuid||"");
+    if(!uuid)return;
+    let token="";
+    try{token=localStorage.getItem("m3td-mobile-desktop-token:"+uuid)||"";}catch(_){}
+    if(!token)return;
+    try{
+      const response=await fetch(api.apiURL("/minimax_h3_timeline/mobile/asset-aliases"),{headers:{Authorization:"Bearer "+token},cache:"no-store"});
+      const payload=await response.json();
+      if(!response.ok||!payload.assets)return;
+      let changed=false;
+      for(const [kind,list] of [["images",this.state.images],["audios",this.state.audios]]){
+        for(const asset of list||[]){
+          const key=kind+"|"+String(asset.file||"").replace(/\\\\/g,"/");
+          if(Object.prototype.hasOwnProperty.call(payload.assets,key)&&asset.matchAliases!==payload.assets[key]){
+            asset.matchAliases=payload.assets[key];changed=true;
+          }
+        }
+      }
+      if(changed){this.sync();this.renderAssets();}
+    }catch(error){console.warn("Unable to load persistent asset aliases",error);}
+  }
+
+  async persistAssetAliases() {
+    const uuid=String(this.node.properties?.m3tdMobileUuid||"");
+    if(!uuid)return;
+    let token="";
+    try{token=localStorage.getItem("m3td-mobile-desktop-token:"+uuid)||"";}catch(_){}
+    if(!token)return;
+    const assets={};
+    for(const [kind,list] of [["images",this.state.images],["audios",this.state.audios]]){
+      for(const asset of list||[])assets[kind+"|"+String(asset.file||"").replace(/\\\\/g,"/")]=String(asset.matchAliases||"");
+    }
+    const response=await fetch(api.apiURL("/minimax_h3_timeline/mobile/asset-aliases"),{
+      method:"PUT",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({assets})
+    });
+    const payload=await response.json();
+    if(!response.ok)throw new Error(payload.error||("保存匹配词失败 HTTP "+response.status));
   }
 
   readWidget() {
@@ -1515,7 +1556,7 @@ class TimelineDirectorUI {
         if(!asset)return;
         const value=prompt("请输入匹配词，中文或英文均可，多个词用逗号分隔。\n例如：Xiao Jingheng, silver-haired man, delivery uniform",String(asset.matchAliases||""));
         if(value===null)return;
-        asset.matchAliases=value.trim();this.sync();this.render();
+        asset.matchAliases=value.trim();this.sync();void this.persistAssetAliases().then(()=>this.setStatus("匹配词已保存到电脑端素材库")).catch(error=>this.setStatus("匹配词同步失败："+error.message));this.render();
       };
     }
     for(const nameEl of this.root.querySelectorAll("[data-edit-asset-name]")){
@@ -1808,7 +1849,7 @@ class TimelineDirectorUI {
     if(!segment)return;
     if(!String(segment.prompt||'').trim()){this.setStatus('当前分段还没有提示词，无法匹配素材');return;}
     this.assetMatchActiveIndex=index;
-    const report=buildAssetMatchReport(segment.prompt,this.state.images,this.state.audios);this.assetMatchResults=report.matches;this.assetMatchMissing=report.missing;
+    const report=buildAssetMatchReport(segment.prompt,this.state.images,this.state.audios);this.assetMatchResults=report.matches;this.assetMatchSuggestions=report.suggestions||[];this.assetMatchMissing=report.missing;
     this.renderAssetMatchPanel();
   }
 
@@ -1817,12 +1858,12 @@ class TimelineDirectorUI {
     if(!panel)return;
     const index=this.assetMatchActiveIndex,segment=this.state.segmentConfig.segments[index];
     if(!segment){panel.hidden=true;return;}
-    const rows=this.assetMatchResults||[];
+    const rows=[...(this.assetMatchResults||[]),...(this.assetMatchSuggestions||[])];
     const missingHTML=(this.assetMatchMissing||[]).map(item=>`<p>⚠ ${esc(item.label)}：${esc(item.reason)}</p>`).join("");
-    const renderRows=items=>items.map(({kind,asset,match})=>{
+    const renderRows=items=>items.map(({kind,asset,match,reference})=>{
       const media=kind==='images'?`<img src="${esc(viewURL(asset.file))}" alt="">`:'<span class="m3td-match-audio">♫</span>';
       const category=kind==='images'?({character:'人物',props:'道具',scene:'场景'}[asset.group||'character']||'图片'):'参考音频';
-      return `<label class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${category} · 命中：${esc(match.term)}</small></span></label>`;
+      return `<label class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small></span></label>`;
     }).join('');
     const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
     panel.hidden=false;
