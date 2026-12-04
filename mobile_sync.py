@@ -44,6 +44,7 @@ class MobileSession:
     sockets: set[web.WebSocketResponse] = field(default_factory=set)
     socket_roles: dict[web.WebSocketResponse, str] = field(default_factory=dict)
     execution_status: dict[str, Any] = field(default_factory=dict)
+    sampler_progress: dict[str, Any] = field(default_factory=dict)
     queue_status: dict[str, Any] = field(default_factory=lambda: {"queue_running": [], "queue_pending": []})
     prompt_ids: set[str] = field(default_factory=set)
     active_prompt_id: str = ""
@@ -208,6 +209,7 @@ async def _deliver_segment_progress(payload: dict[str, Any]) -> None:
             "type": "execution_status",
             "status": "running",
             "prompt_id": prompt_id or session.active_prompt_id,
+            **(session.sampler_progress if session.sampler_progress.get("prompt_id") == (prompt_id or session.active_prompt_id) else {}),
             "node": node_id,
             "segment_index": payload.get("segment_index"),
             "segment_count": payload.get("segment_count"),
