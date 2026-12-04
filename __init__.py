@@ -11,6 +11,7 @@ from . import mobile_sync as _mobile_sync
 from . import mobile_snapshot as _mobile_snapshot
 from . import mobile_execution as _mobile_execution
 from . import mobile_asset_library as _mobile_asset_library
+from . import mobile_translation as _mobile_translation
 
 from .minimax_h3_finite_segments import (
     MiniMaxH3FiniteLatentContinuation,
