@@ -172,7 +172,7 @@ async function requestWorkflowSave() {
     if (!response.ok || !payload.ok) {
       throw new Error(payload.error || payload.message || ("保存工作流失败 HTTP " + response.status));
     }
-    setRunStatus("工作流已保存到电脑", "已写入 ComfyUI/user/default/" + payload.saved_to + "；手机不会下载文件。");
+    setRunStatus("工作流已保存到电脑", "已写入 ComfyUI 用户工作流目录：" + payload.saved_to + "；手机不会下载文件。");
   } catch (error) {
     setRunStatus("保存失败", error.message);
   } finally {
