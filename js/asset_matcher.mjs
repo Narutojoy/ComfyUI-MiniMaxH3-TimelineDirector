@@ -252,7 +252,7 @@ function translationScore(translatedText, asset) {
       best = {
         score: Math.round(confidence * 100),
         confidence: Math.min(0.94, direct ? Math.max(0.88, confidence) : confidence),
-        term: "DeepL：" + translatedText + " → " + rawTerm,
+        term: "云端翻译：" + translatedText + " → " + rawTerm,
         index: 0,
         method: "translation",
         hitWords: [rawTerm]
