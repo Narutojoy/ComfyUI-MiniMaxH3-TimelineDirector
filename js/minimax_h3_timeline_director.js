@@ -1912,8 +1912,71 @@ class TimelineDirectorUI {
     }).join('');
     const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
     panel.hidden=false;
-    panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（按提示词出现顺序）</span><small>${esc(statusSummary)}</small><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${missingHTML?`<div class="m3td-match-missing"><strong>未找到对应素材</strong>${missingHTML}</div>`:""}${rows.length?`<div class="m3td-match-list">${renderRows(rows)}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">不会覆盖当前分段已有素材；图片最多 9 个，音频最多 3 个。</span></div>`;
+    panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（按提示词出现顺序）</span><small>${esc(statusSummary)}</small><button type="button" class="m3td-btn" data-translation-settings>云端翻译配置</button><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${missingHTML?`<div class="m3td-match-missing"><strong>未找到对应素材</strong>${missingHTML}</div>`:""}${rows.length?`<div class="m3td-match-list">${renderRows(rows)}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">不会覆盖当前分段已有素材；图片最多 9 个，音频最多 3 个。</span></div>`;
     panel.querySelector('[data-match-close]').onclick=()=>{panel.hidden=true;};
+    panel.querySelector('[data-translation-settings]')?.addEventListener("click", async () => {
+      let box=panel.querySelector("[data-translation-settings-panel]");
+      if(box){box.remove();return;}
+      box=document.createElement("section");
+      box.dataset.translationSettingsPanel="1";
+      box.style.cssText="margin:10px 0;padding:12px;border:1px solid #64748b;border-radius:8px;display:grid;gap:8px;background:rgba(100,116,139,.08)";
+      box.innerHTML=`<strong>云端翻译服务设置（仅电脑端）</strong>
+        <label>Google Cloud Translation API Key <input data-google-key type="password" autocomplete="off" maxlength="512" placeholder="留空保留已保存密钥" style="display:block;width:100%;box-sizing:border-box;margin-top:4px"></label>
+        <label>百度翻译 APP ID <input data-baidu-appid type="password" autocomplete="off" maxlength="128" placeholder="留空保留已保存 APP ID" style="display:block;width:100%;box-sizing:border-box;margin-top:4px"></label>
+        <label>百度翻译密钥 <input data-baidu-secret type="password" autocomplete="off" maxlength="512" placeholder="留空保留已保存密钥" style="display:block;width:100%;box-sizing:border-box;margin-top:4px"></label>
+        <label>旧版 DeepL 第三备用（可选） <input data-deepl-key type="password" autocomplete="off" maxlength="512" placeholder="留空保留旧密钥" style="display:block;width:100%;box-sizing:border-box;margin-top:4px"></label>
+        <label><input data-translation-enabled type="checkbox"> 启用云端翻译（Google 主用，百度备用）</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="m3td-btn" data-translation-save>保存到电脑</button><button type="button" class="m3td-btn" data-translation-test>测试翻译</button><button type="button" class="m3td-btn" data-translation-settings-close>收起</button></div>
+        <small data-translation-status>正在读取电脑端配置…</small>
+        <small>密钥仅在此电脑端设置面板输入并保存到 ComfyUI 用户目录；手机端不会读取或回传密钥。Google 失败时自动尝试百度。</small>`;
+      const anchor=panel.querySelector(".m3td-match-list")||panel.querySelector(".m3td-match-actions")||panel.querySelector(".m3td-match-missing");
+      if(anchor)panel.insertBefore(box,anchor);else panel.append(box);
+      const uuid=String(this.node.properties?.m3tdMobileUuid||"");
+      let token="";
+      try{token=localStorage.getItem("m3td-mobile-desktop-token:"+uuid)||"";}catch(_){}
+      const status=box.querySelector("[data-translation-status]");
+      const enabled=box.querySelector("[data-translation-enabled]");
+      const google=box.querySelector("[data-google-key]");
+      const appid=box.querySelector("[data-baidu-appid]");
+      const secret=box.querySelector("[data-baidu-secret]");
+      const deepl=box.querySelector("[data-deepl-key]");
+      const setStatus=value=>{status.textContent=value;};
+      if(!token){setStatus("未找到电脑端配对令牌，请重新配对后再配置。");return;}
+      try{
+        const response=await fetch(api.apiURL("/minimax_h3_timeline/mobile/translation/settings"),{headers:{Authorization:"Bearer "+token},cache:"no-store"});
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+        enabled.checked=!!data.enabled;
+        setStatus("Google "+(data.google_configured?"已配置":"未配置")+" · 百度 "+(data.baidu_configured?"已配置":"未配置")+(data.deepl_configured?" · DeepL 第三备用可用":"")+" · 已缓存 "+(data.cached_count||0)+" 条");
+      }catch(error){setStatus("读取配置失败："+error.message);}
+      box.querySelector("[data-translation-settings-close]").onclick=()=>box.remove();
+      box.querySelector("[data-translation-save]").onclick=async event=>{
+        const button=event.currentTarget;button.disabled=true;setStatus("正在保存到电脑端…");
+        try{
+          const response=await fetch(api.apiURL("/minimax_h3_timeline/mobile/translation/settings"),{
+            method:"PUT",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+            body:JSON.stringify({enabled:!!enabled.checked,google_api_key:google.value,baidu_app_id:appid.value,baidu_secret:secret.value,api_key:deepl.value})
+          });
+          const data=await response.json().catch(()=>({}));
+          if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+          [google,appid,secret,deepl].forEach(input=>input.value="");
+          setStatus("保存成功。Google "+(data.google_configured?"主用已配置":"未配置")+" · 百度 "+(data.baidu_configured?"备用已配置":"未配置")+(data.deepl_configured?" · DeepL 第三备用可用":""));
+        }catch(error){setStatus("保存失败："+error.message);}finally{button.disabled=false;}
+      };
+      box.querySelector("[data-translation-test]").onclick=async event=>{
+        const button=event.currentTarget;button.disabled=true;setStatus("正在测试 Google，失败时自动尝试百度…");
+        try{
+          const response=await fetch(api.apiURL("/minimax_h3_timeline/mobile/translation/translate"),{
+            method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+            body:JSON.stringify({force:true,references:[{identity:"Wine-Red Driver's License",description:"A driving permit card"}]})
+          });
+          const data=await response.json().catch(()=>({}));
+          if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+          const item=data.translations?.["wine red driver s license"];
+          setStatus(item?.translated?"测试成功（"+(data.provider||"云端")+"）："+item.translated:"接口已响应，但没有返回测试译文。");
+        }catch(error){setStatus("测试失败："+error.message);}finally{button.disabled=false;}
+      };
+    });
     panel.querySelectorAll("[data-match-learn]").forEach(button=>button.addEventListener("click",async()=>{
       const kind=button.dataset.matchKind,id=String(button.dataset.matchLearn),identity=String(button.dataset.matchIdentity||"").trim();
       const asset=this.state[kind]?.find(item=>String(item.id)===id);
