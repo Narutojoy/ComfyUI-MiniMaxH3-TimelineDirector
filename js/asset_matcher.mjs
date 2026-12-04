@@ -169,8 +169,9 @@ export function buildAssetMatchReport(prompt, images, audios) {
       continue;
     }
 
+    const fuzzyInput = identityText || referenceText;
     const candidates = pool
-      .map(item => ({ ...item, match: fuzzyScore(referenceText, item.asset) }))
+      .map(item => ({ ...item, match: fuzzyScore(fuzzyInput, item.asset) }))
       .filter(item => item.match && item.match.confidence >= 0.38)
       .sort((a, b) => b.match.confidence - a.match.confidence)
       .slice(0, 3)
