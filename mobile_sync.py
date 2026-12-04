@@ -45,6 +45,8 @@ class MobileSession:
     socket_roles: dict[web.WebSocketResponse, str] = field(default_factory=dict)
     execution_status: dict[str, Any] = field(default_factory=dict)
     queue_status: dict[str, Any] = field(default_factory=lambda: {"queue_running": [], "queue_pending": []})
+    prompt_ids: set[str] = field(default_factory=set)
+    active_prompt_id: str = ""
 
 
 def _json_size(value: Any) -> int:
