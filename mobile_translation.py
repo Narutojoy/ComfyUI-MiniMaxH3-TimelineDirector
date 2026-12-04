@@ -162,7 +162,9 @@ async def translation_settings_put(request: web.Request) -> web.Response:
 @PromptServer.instance.routes.post("/minimax_h3_timeline/mobile/translation/translate")
 async def translation_translate(request: web.Request) -> web.Response:
     try:
-        session = await _get_session(request)
+        await _get_session(request)
+        if request.content_length is not None and request.content_length > 32768:
+            raise web.HTTPRequestEntityTooLarge(max_size=32768, actual_size=request.content_length)
         payload = await request.json()
         refs = payload.get("references") if isinstance(payload, dict) else None
         if not isinstance(refs, list) or not refs or len(refs) > MAX_REFS_PER_REQUEST:
@@ -247,6 +249,9 @@ async def translation_translate(request: web.Request) -> web.Response:
                 latest = _read_store()
                 latest_cache = latest.get("translations") if isinstance(latest.get("translations"), dict) else {}
                 latest_cache.update(cache)
+                if len(latest_cache) > 2000:
+                    keep = sorted(latest_cache.items(), key=lambda pair: float((pair[1] or {}).get("updated_at", 0)), reverse=True)[:2000]
+                    latest_cache = dict(keep)
                 latest["translations"] = latest_cache
                 latest["updated_at"] = now
                 _write_store(latest)
