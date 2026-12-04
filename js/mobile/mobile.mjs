@@ -105,6 +105,51 @@ const images = () => currentState?.images || [];
 const audios = () => currentState?.audios || [];
 const videos = () => currentState?.videoClips || [];
 const mediaURL = file => { const parts=String(file||"").replace(/\\/g,"/").split("/"); const filename=parts.pop(); const params=new URLSearchParams({filename,type:"input"}); if(parts.length)params.set("subfolder",parts.join("/")); return "/view?"+params.toString(); };
+
+function assetAliasKey(kind, asset) {
+  return kind + "|" + String(asset?.file || "").replace(/\\\\/g, "/");
+}
+
+async function loadPersistentAssetAliases(token = sessionToken) {
+  if (!token || !currentState) return;
+  try {
+    const response = await fetch(API_ROOT + "/asset-aliases", {
+      headers: { Authorization: "Bearer " + token }, cache: "no-store"
+    });
+    const payload = await response.json();
+    if (!response.ok || !payload.assets) return;
+    let changed = false;
+    for (const [kind, list] of [["images", images()], ["audios", audios()]]) {
+      for (const asset of list) {
+        const key = assetAliasKey(kind, asset);
+        if (Object.prototype.hasOwnProperty.call(payload.assets, key) && asset.matchAliases !== payload.assets[key]) {
+          asset.matchAliases = payload.assets[key];
+          changed = true;
+        }
+      }
+    }
+    if (changed) renderPanel();
+  } catch (error) {
+    console.warn("Unable to load persistent asset aliases", error);
+  }
+}
+
+async function persistAssetAliases(token = sessionToken) {
+  if (!token || !currentState) return;
+  const assets = {};
+  for (const [kind, list] of [["images", images()], ["audios", audios()]]) {
+    for (const asset of list) {
+      if (asset.matchAliases) assets[assetAliasKey(kind, asset)] = String(asset.matchAliases);
+    }
+  }
+  const response = await fetch(API_ROOT + "/asset-aliases", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify({ assets })
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || ("保存素材匹配词失败 HTTP " + response.status));
+}
 const segmentLabel = (segment,index) => segment?.name || "第 " + (index+1) + " 段";
 const setSyncStatus = text => { if(editorSyncStatus) editorSyncStatus.textContent = text; };
 
@@ -558,6 +603,7 @@ function connectEvents(token) {
       }
       reconnectDelay = 1000;
       nodeUuid = message.node_uuid || nodeUuid;
+      void loadPersistentAssetAliases(token);
       if (message.execution_status?.status) receiveExecutionStatus(message.execution_status);
       setConnected(true, "手机已直接连接 ComfyUI 服务端；电脑网页可离线。");
       feedback("连接成功，手机端编辑已启用。", "success");
@@ -775,7 +821,7 @@ function incomingOverlapFrames(index) {
 function renderMobileAssetMatchPanel(segment) {
   if (!mobileMatchOpen) return "";
   const report = buildAssetMatchReport(String(segment?.prompt || ""), images(), audios());
-  const matches = report.matches;
+  const matches = [...report.matches, ...(report.suggestions || [])];
   if (!matches.length) return `
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配结果</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
@@ -792,7 +838,7 @@ function renderMobileAssetMatchPanel(segment) {
         const asset=item.asset,id=String(asset.id),checked=mobileMatchSelection.has(id);
         const label=item.kind==="images"?"图片 · "+(asset.group==="props"?"道具":asset.group==="scene"?"场景":"人物"):"音频 · 参考音频";
         return `<label class="mobile-match-row">${item.kind==="images"?`<img src="${escapeHTML(mediaURL(asset.file))}" alt="">`:'<span class="mobile-audio-symbol">♫</span>'}
-          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${label} · 命中：${escapeHTML(item.match.term)}</small></span>
+          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${escapeHTML(item.reference?.label || label)} · ${item.match.method === "fuzzy" ? "疑似匹配 " + Math.round(item.match.confidence * 100) + "% · " : "精确匹配 · "}候选词：${escapeHTML(item.match.term)}</small></span>
           <input type="checkbox" data-mobile-match-choice="${escapeHTML(id)}" ${checked?"checked":""}>
         </label>`;
       }).join("")}
@@ -1287,7 +1333,7 @@ function renderAssetsPanel() {
     if(!asset)return;
     const value=prompt("请输入匹配词，中文或英文均可，多个词用逗号分隔。\n例如：Xiao Jingheng, silver-haired man, delivery uniform",String(asset.matchAliases||""));
     if(value===null)return;
-    asset.matchAliases=value.trim();scheduleSave();feedback("匹配词已保存。","success");renderPanel();
+    asset.matchAliases=value.trim();scheduleSave();void persistAssetAliases().then(()=>feedback("匹配词已保存到电脑端素材库。","success")).catch(error=>feedback("匹配词同步失败："+error.message,"error"));renderPanel();
   }));
   editorContent.querySelectorAll("[data-move-image]").forEach(button=>button.addEventListener("click",()=>{
     const list=currentState.images||[],index=list.findIndex(item=>String(item.id)===button.dataset.moveImage);
