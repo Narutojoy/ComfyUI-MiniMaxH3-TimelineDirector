@@ -240,3 +240,7 @@ body.is-connected .connect-actions{display:none}
 .mobile-match-copy strong{overflow-wrap:anywhere;color:var(--text)}
 .mobile-match-copy small{color:var(--muted);font-size:10px}
 .mobile-match-row input{width:20px;height:20px;flex:0 0 20px;accent-color:var(--accent)}
+
+.mobile-match-missing{margin:10px 0;padding:10px;border:1px solid rgba(245,158,11,.45);border-radius:9px;background:rgba(245,158,11,.08);color:var(--text);font-size:12px}
+.mobile-match-missing strong{display:block;margin-bottom:6px;color:#fbbf24}
+.mobile-match-missing div{padding:3px 0;color:var(--muted);line-height:1.5}
