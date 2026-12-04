@@ -336,9 +336,9 @@ const num = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(val
 
 function extractDetailedDescriptionDuration(promptText) {
   const source = String(promptText || "");
-  const section = source.match(/(?:^|\\n)detailed_description\\s*:\\s*([\\s\\S]*?)(?=\\n[A-Za-z_][\\w-]*\\s*:\\s*(?:\\n|$)|$)/i)?.[1];
+  const section = source.match(/(?:^|\n)detailed_description\s*:\s*([\s\S]*?)(?=\n[A-Za-z_][\w-]*\s*:\s*(?:\n|$)|$)/i)?.[1];
   if (!section) return null;
-  const ranges = Array.from(section.matchAll(/\\[\\s*(\\d+(?:\\.\\d+)?)\\s*s\\s*[-–—]\\s*(\\d+(?:\\.\\d+)?)\\s*s\\s*\\]/gi),
+  const ranges = Array.from(section.matchAll(/\[\s*(\d+(?:\.\d+)?)\s*s\s*[-–—]\s*(\d+(?:\.\d+)?)\s*s\s*\]/gi),
     match => ({ start: Number(match[1]), end: Number(match[2]) }));
   if (!ranges.length || ranges.some(range => !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end <= range.start)) return null;
   const start = Math.min(...ranges.map(range => range.start));
