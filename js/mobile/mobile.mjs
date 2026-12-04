@@ -138,8 +138,12 @@ function createRequestId() {
     const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
     return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
   }
-  // Request IDs are correlation/idempotency keys, not authentication tokens.
-  return "m3td-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  // Keep a UUID-shaped idempotency key even in browsers without Web Crypto.
+  const bytes = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.map(value => value.toString(16).padStart(2, "0")).join("");
+  return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
 }
 
 function sendRunCommand(type, extra = {}) {
@@ -168,14 +172,47 @@ async function dispatchNextMobileRun() {
   runDispatchInFlight = true;
   try {
     await flushStateBeforeCommand();
+    const snapshotResponse = await fetch(API_ROOT + "/snapshot", {
+      headers: { Authorization: "Bearer " + sessionToken },
+      cache: "no-store",
+    });
+    const snapshot = await snapshotResponse.json();
+    if (!snapshotResponse.ok) throw new Error(snapshot.error || ("读取工作流快照失败 HTTP " + snapshotResponse.status));
+    const snapshotRevision = Number(snapshot.snapshot_revision) || 0;
+    if (!snapshotRevision || !snapshot.snapshot) throw new Error("服务端还没有可运行的完整工作流快照，请先在电脑端打开工作流并配对上传。");
+
     const task = mobileRunQueue.shift();
-    sendRunCommand("run_request", { mobile_queue_sequence: task.sequence });
-    setRunStatus("正在提交队列", "已提交当前请求，手机端还有 " + mobileRunQueue.length + " 个任务等待提交…");
+    const requestId = createRequestId();
+    pendingCommandId = requestId;
+    pendingCommandType = "run_request";
+    renderQueue();
+    const response = await fetch(API_ROOT + "/run", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + sessionToken,
+      },
+      body: JSON.stringify({
+        request_id: requestId,
+        expected_revision: revision,
+        expected_snapshot_revision: snapshotRevision,
+        mobile_queue_sequence: task.sequence,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message || result.error || ("提交工作流失败 HTTP " + response.status));
+    if (result.prompt_id) activePromptId = result.prompt_id;
+    workflowBusy = true;
+    executionTerminal = false;
+    setRunStatus("已加入队列", "任务已由 ComfyUI 服务端直接接收，不依赖电脑网页中继。");
+    if (mobileRunQueue.length) queueMicrotask(() => void dispatchNextMobileRun());
   } catch (error) {
     mobileRunQueue = [];
     workflowBusy = false;
     setRunStatus("无法加入队列", error.message);
   } finally {
+    pendingCommandId = "";
+    pendingCommandType = "";
     runDispatchInFlight = false;
     renderQueue();
   }
@@ -191,11 +228,22 @@ async function requestWorkflowRun() {
   void dispatchNextMobileRun();
 }
 
-function requestWorkflowStop() {
+async function requestWorkflowStop() {
   if (!activePromptId || !sessionToken) return;
   try {
-    sendRunCommand("interrupt_request", { prompt_id: activePromptId });
-    setRunStatus("正在停止", "已向电脑端发送停止请求…");
+    const response = await fetch(API_ROOT + "/interrupt", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + sessionToken,
+      },
+      body: JSON.stringify({ prompt_id: activePromptId }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || ("停止请求失败 HTTP " + response.status));
+    setRunStatus("正在停止", result.status === "removed_from_queue"
+      ? "任务已从 ComfyUI 队列中移除。"
+      : "ComfyUI 服务端已收到定向中断请求。");
   } catch (error) {
     setRunStatus("停止失败", error.message);
   }
@@ -444,7 +492,7 @@ function connectEvents(token) {
       reconnectDelay = 1000;
       nodeUuid = message.node_uuid || nodeUuid;
       if (message.execution_status?.status) receiveExecutionStatus(message.execution_status);
-      setConnected(true, "已连接到电脑端。手机编辑会实时同步回对应导演台。");
+      setConnected(true, "手机已直接连接 ComfyUI 服务端；电脑网页可离线。");
       feedback("连接成功，手机端编辑已启用。", "success");
     } else if (message.type === "state") {
       receiveRemote(message);
