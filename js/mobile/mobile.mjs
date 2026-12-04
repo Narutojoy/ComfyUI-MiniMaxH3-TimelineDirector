@@ -1,5 +1,5 @@
 import { createWindows, setWindowContributionDuration, applyGlobalOverlapFrames, editWindow } from "../segment_windows.mjs";
-import { buildAssetMatchReport } from "../asset_matcher.mjs?v=20261204-20";
+import { buildAssetMatchReport } from "../asset_matcher.mjs?v=20261204-21";
 
 const helpDialog = document.querySelector("#connect-dialog");
 const pairInput = document.querySelector("#pair-code");
@@ -828,7 +828,7 @@ async function requestMissingAssetTranslations(report, promptText) {
     .filter(item => item.status === "missing" && String(item.identity || "").trim())
     .map(item => ({ identity: item.identity, description: item.description || "" }));
   if (!references.length || !sessionToken) return;
-  mobileMatchTranslationStatus = "本地词典未找到，正在尝试 DeepL 云端翻译…";
+  mobileMatchTranslationStatus = "本地词典未找到，正在尝试 Google 翻译（失败时切换百度）…";
   renderPanel();
   try {
     const response = await fetch(API_ROOT + "/translation/translate", {
@@ -842,13 +842,13 @@ async function requestMissingAssetTranslations(report, promptText) {
     mobileMatchTranslations = payload.translations || {};
     mobileMatchTranslationPrompt = promptText;
     mobileMatchTranslationStatus = Object.keys(mobileMatchTranslations).length
-      ? "DeepL 已返回翻译候选；请核对素材后再确认记忆。"
-      : "DeepL 没有返回可用译文。";
+      ? "云端翻译已返回候选；请核对素材后再确认记忆。"
+      : "云端翻译没有返回可用译文。";
     renderPanel();
   } catch (error) {
     if (!mobileMatchOpen || String(selectedSegment()?.prompt || "") !== promptText) return;
-    mobileMatchTranslationStatus = error.message === "deepl_not_configured_or_disabled"
-      ? "云端翻译尚未启用或配置，请到「设置」填写 DeepL API Key。"
+    mobileMatchTranslationStatus = error.message === "translation_not_enabled" || error.message === "translation_provider_not_configured"
+      ? "云端翻译尚未启用或配置，请到「设置」填写 Google API Key 或百度翻译凭据。"
       : "云端翻译暂不可用（" + error.message + "），本地匹配仍可继续。";
     renderPanel();
   }
@@ -882,7 +882,7 @@ function renderMobileAssetMatchPanel(segment) {
         const asset=item.asset,id=String(asset.id),checked=mobileMatchSelection.has(id);
         const label=item.kind==="images"?"图片 · "+(asset.group==="props"?"道具":asset.group==="scene"?"场景":"人物"):"音频 · 参考音频";
         return `<div class="mobile-match-row">${item.kind==="images"?`<img src="${escapeHTML(mediaURL(asset.file))}" alt="">`:'<span class="mobile-audio-symbol">♫</span>'}
-          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${escapeHTML(item.reference?.label || label)} · ${item.match.method === "translation" ? "DeepL 翻译候选 " + Math.round(item.match.confidence * 100) + "% · " : item.match.method === "semantic" ? "词义候选 " + Math.round(item.match.confidence * 100) + "% · 命中：" : item.match.method === "fuzzy" ? "疑似匹配 " + Math.round(item.match.confidence * 100) + "% · " : "精确匹配 · "}候选词：${escapeHTML(item.match.term)}</small>
+          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${escapeHTML(item.reference?.label || label)} · ${item.match.method === "translation" ? "云端翻译候选 " + Math.round(item.match.confidence * 100) + "% · " : item.match.method === "semantic" ? "词义候选 " + Math.round(item.match.confidence * 100) + "% · 命中：" : item.match.method === "fuzzy" ? "疑似匹配 " + Math.round(item.match.confidence * 100) + "% · " : "精确匹配 · "}候选词：${escapeHTML(item.match.term)}</small>
           ${(item.match.method === "fuzzy" || item.match.method === "semantic" || item.match.method === "translation") && item.reference?.identity ? `<button type="button" class="mobile-secondary" data-confirm-mobile-alias="${escapeHTML(id)}" data-alias-kind="${item.kind}" data-alias-value="${escapeHTML(item.reference.identity)}">确认对应关系并记住</button>` : ""}
           </span>
           <input type="checkbox" data-mobile-match-choice="${escapeHTML(id)}" ${checked?"checked":""}>
@@ -1571,10 +1571,17 @@ function renderSettingsPanel() {
       <label class="mobile-field">高分辨率采样步数<input id="second-pass-steps" type="number" min="1" max="200" step="1" value="${Math.max(1,Math.floor(Number(currentState.secondPassHighSteps)||4))}"></label>
       <p class="mobile-hint">模型名称需与电脑端已安装的放大模型一致。</p>
     </section>
-    <section class="mobile-card"><div class="mobile-card-heading"><h3>云端翻译（DeepL）</h3><span>仅本地未匹配时调用</span></div>
+    <section class="mobile-card"><div class="mobile-card-heading"><h3>云端翻译（Google 主用 / 百度备用）</h3><span>仅本地未匹配时调用</span></div>
       <label class="mobile-switch"><input id="translation-enabled" type="checkbox"><span>启用云端翻译兜底</span></label>
-      <label class="mobile-field">DeepL API Key<input id="translation-api-key" type="password" autocomplete="off" maxlength="512" placeholder="粘贴 API Key；留空则保留已保存的密钥"></label>
-      <p class="mobile-hint">密钥只保存在电脑端，不会发送到手机网页。官方申请入口：<a href="https://www.deepl.com/en/developers" target="_blank" rel="noopener">DeepL API for Developers</a>。免费额度和计划以 DeepL 账户页面为准。</p>
+      <label class="mobile-field">Google Cloud Translation API Key<input id="translation-google-key" type="password" autocomplete="off" maxlength="512" placeholder="粘贴 Google API Key；留空保留已保存密钥"></label>
+      <p class="mobile-hint">主翻译服务：<a href="https://console.cloud.google.com/apis/library/translate.googleapis.com" target="_blank" rel="noopener">Google Cloud Translation API</a>。需要在 Google Cloud 项目中启用 API 并配置结算账户。</p>
+      <label class="mobile-field">百度翻译 APP ID<input id="translation-baidu-appid" type="password" autocomplete="off" maxlength="128" placeholder="百度翻译开放平台 APP ID"></label>
+      <label class="mobile-field">百度翻译密钥<input id="translation-baidu-secret" type="password" autocomplete="off" maxlength="512" placeholder="百度翻译密钥；留空保留已保存密钥"></label>
+      <p class="mobile-hint">备用服务：<a href="https://api.fanyi.baidu.com/" target="_blank" rel="noopener">百度翻译开放平台</a>。Google 请求失败时自动尝试百度。所有密钥只保存在电脑端，不会发送到手机网页。</p>
+      <details><summary>旧版 DeepL 备用配置（可选）</summary>
+        <label class="mobile-field">DeepL API Key<input id="translation-api-key" type="password" autocomplete="off" maxlength="512" placeholder="留空保留旧密钥"></label>
+        <p class="mobile-hint">仅在 Google 和百度都不可用时作为第三备用。</p>
+      </details>
       <div class="mobile-field-row"><button type="button" class="mobile-secondary" id="save-translation-settings">保存翻译设置</button><button type="button" class="mobile-secondary" id="test-translation">测试翻译</button></div>
       <p class="mobile-hint" id="translation-settings-status" role="status">正在读取翻译配置…</p>
     </section>
@@ -1597,18 +1604,22 @@ function renderSettingsPanel() {
     currentState.secondPassHighSteps=Math.max(1,Math.min(200,Math.floor(Number(event.target.value)||1)));scheduleSave();
   });
   const translationEnabled = editorContent.querySelector("#translation-enabled");
+  const translationGoogleKey = editorContent.querySelector("#translation-google-key");
+  const translationBaiduAppId = editorContent.querySelector("#translation-baidu-appid");
+  const translationBaiduSecret = editorContent.querySelector("#translation-baidu-secret");
   const translationKey = editorContent.querySelector("#translation-api-key");
   const translationStatus = editorContent.querySelector("#translation-settings-status");
   const setTranslationStatus = value => { if (translationStatus) translationStatus.textContent = value; };
-  if (translationEnabled && translationKey && translationStatus) {
+  if (translationEnabled && translationStatus) {
     fetch(API_ROOT + "/translation/settings", { headers: { Authorization: "Bearer " + sessionToken }, cache: "no-store" })
       .then(response => response.json().then(payload => ({ response, payload })))
       .then(({ response, payload }) => {
         if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
         translationEnabled.checked = !!payload.enabled;
-        setTranslationStatus(payload.configured
-          ? "DeepL 已配置 · 本地翻译记忆 " + (payload.cached_count || 0) + " 条"
-          : "尚未配置 API Key；可以先申请 DeepL API Key 再填写。");
+        setTranslationStatus("Google " + (payload.google_configured ? "已配置" : "未配置") +
+          " · 百度 " + (payload.baidu_configured ? "已配置" : "未配置") +
+          (payload.deepl_configured ? " · DeepL 旧密钥可用" : "") +
+          " · 本地翻译记忆 " + (payload.cached_count || 0) + " 条");
       })
       .catch(error => setTranslationStatus("读取配置失败：" + error.message));
   }
@@ -1620,14 +1631,21 @@ function renderSettingsPanel() {
       const response = await fetch(API_ROOT + "/translation/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + sessionToken },
-        body: JSON.stringify({ enabled: !!translationEnabled?.checked, api_key: translationKey?.value || "" })
+        body: JSON.stringify({
+          enabled: !!translationEnabled?.checked,
+          google_api_key: translationGoogleKey?.value || "",
+          baidu_app_id: translationBaiduAppId?.value || "",
+          baidu_secret: translationBaiduSecret?.value || "",
+          api_key: translationKey?.value || ""
+        })
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
-      if (translationKey) translationKey.value = "";
-      setTranslationStatus(payload.configured
-        ? "已保存。DeepL " + (payload.enabled ? "已启用" : "已关闭") + "；密钥保存在电脑端。"
-        : "设置已保存，但还没有 API Key。");
+      [translationGoogleKey, translationBaiduAppId, translationBaiduSecret, translationKey].forEach(input => { if (input) input.value = ""; });
+      setTranslationStatus("已保存到电脑端。Google " + (payload.google_configured ? "主用已配置" : "未配置") +
+        " · 百度 " + (payload.baidu_configured ? "备用已配置" : "未配置") +
+        (payload.deepl_configured ? " · DeepL 第三备用可用" : "") +
+        "；" + (payload.enabled ? "云端翻译已启用。" : "云端翻译已关闭。"));
     } catch (error) {
       setTranslationStatus("保存失败：" + error.message);
     } finally { button.disabled = false; }
@@ -1635,19 +1653,19 @@ function renderSettingsPanel() {
   editorContent.querySelector("#test-translation")?.addEventListener("click", async event => {
     const button = event.currentTarget;
     button.disabled = true;
-    setTranslationStatus("正在测试 DeepL 接口…");
+    setTranslationStatus("正在测试 Google 主用翻译，失败时自动测试百度备用…");
     try {
       const response = await fetch(API_ROOT + "/translation/translate", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + sessionToken },
-        body: JSON.stringify({ references: [{ identity: "Wine-Red Driver's License", description: "A driving permit card" }] })
+        body: JSON.stringify({ force: true, references: [{ identity: "Wine-Red Driver's License", description: "A driving permit card" }] })
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || ("HTTP " + response.status));
       const item = payload.translations?.["wine red driver s license"];
-      setTranslationStatus(item?.translated ? "测试成功：" + item.translated : "接口已响应，但没有返回测试译文。");
+      setTranslationStatus(item?.translated ? "测试成功（" + (payload.provider || "云端") + "）：" + item.translated : "接口已响应，但没有返回测试译文。");
     } catch (error) {
-      setTranslationStatus("测试失败：" + error.message + (error.message === "deepl_not_configured_or_disabled" ? "；请先填写 API Key、启用并保存。" : ""));
+      setTranslationStatus("测试失败：" + error.message + "。请检查 API Key、启用状态及平台额度。");
     } finally { button.disabled = false; }
   });
   editorContent.querySelector("#save-now").addEventListener("click",()=>{
