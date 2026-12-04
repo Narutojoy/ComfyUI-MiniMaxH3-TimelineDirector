@@ -107,7 +107,7 @@ const videos = () => currentState?.videoClips || [];
 const mediaURL = file => { const parts=String(file||"").replace(/\\/g,"/").split("/"); const filename=parts.pop(); const params=new URLSearchParams({filename,type:"input"}); if(parts.length)params.set("subfolder",parts.join("/")); return "/view?"+params.toString(); };
 
 function assetAliasKey(kind, asset) {
-  return kind + "|" + String(asset?.file || "").replace(/\\\\/g, "/");
+  return kind + "|" + String(asset?.file || "").replace(/\\/g, "/");
 }
 
 async function loadPersistentAssetAliases(token = sessionToken) {
@@ -139,7 +139,7 @@ async function persistAssetAliases(token = sessionToken) {
   const assets = {};
   for (const [kind, list] of [["images", images()], ["audios", audios()]]) {
     for (const asset of list) {
-      if (asset.matchAliases) assets[assetAliasKey(kind, asset)] = String(asset.matchAliases);
+      assets[assetAliasKey(kind, asset)] = String(asset.matchAliases || "");
     }
   }
   const response = await fetch(API_ROOT + "/asset-aliases", {
