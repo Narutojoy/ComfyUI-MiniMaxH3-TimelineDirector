@@ -2,18 +2,18 @@ function normalizeMatchText(value) {
   return String(value || "")
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\\/_.-]+/g, " ")
-    .replace(/[^\\p{L}\\p{N}]+/gu, " ")
+    .replace(/[\/_.-]+/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
-    .replace(/\\s+/g, " ");
+    .replace(/\s+/g, " ");
 }
 
 function termsFor(asset) {
-  const filename = String(asset?.file || "").split(/[\\\\/]/).pop() || "";
-  const stem = filename.replace(/\\.[^.]+$/, "");
+  const filename = String(asset?.file || "").split(/[\\/]/).pop() || "";
+  const stem = filename.replace(/\.[^.]+$/, "");
   const aliases = Array.isArray(asset?.matchAliases)
     ? asset.matchAliases
-    : String(asset?.matchAliases || "").split(/[,，;；\\n]+/);
+    : String(asset?.matchAliases || "").split(/[,，;；\n]+/);
   return [...new Set([asset?.name, stem, ...aliases]
     .map(value => String(value || "").trim())
     .filter(Boolean))];
@@ -27,7 +27,7 @@ function scoreOne(prompt, asset) {
   for (const rawTerm of termsFor(asset)) {
     const term = normalizeMatchText(rawTerm);
     if (term.length < 2) continue;
-    const hasCjk = /[\\u3400-\\u9fff]/.test(term);
+    const hasCjk = /[\u3400-\u9fff]/.test(term);
     const words = term.split(" ").filter(Boolean);
     const phraseIndex = normalizedPrompt.indexOf(term);
     const index = phraseIndex >= 0
@@ -96,12 +96,12 @@ function fuzzyScore(referenceText, asset) {
 function parseReferences(prompt) {
   const source = String(prompt || "");
   const refs = [];
-  const pattern = /^\\s*(Picture|Audio)\\s+(\\d+)\\s*:\\s*([\\s\\S]*?)(?=^\\s*(?:Picture|Audio)\\s+\\d+\\s*:|$(?![\\s\\S]))/gim;
+  const pattern = /^\s*(Picture|Audio)\s+(\d+)\s*:\s*([\s\S]*?)(?=^\s*(?:Picture|Audio)\s+\d+\s*:|(?![\s\S]))/gim;
   let match;
   while ((match = pattern.exec(source))) {
     const body = match[3] || "";
     const readField = name => {
-      const field = body.match(new RegExp("^\\\\s*" + name + "\\\\s*:\\\\s*(.+)$", "im"));
+      const field = body.match(new RegExp("^\\s*" + name + "\\s*:\\s*(.+)$", "im"));
       return field ? field[1].trim() : "";
     };
     refs.push({
@@ -117,10 +117,10 @@ function parseReferences(prompt) {
 }
 
 const REQUIREMENT_CUES = [
-  { key: "character", label: "人物", patterns: /(?:\\b(man|woman|boy|girl|person|people|character|driver|teacher|student|shopkeeper)\\b|老板|人物|男人|女人|男孩|女孩|司机|教练|老师|学生|萧景珩|苏小满)/i },
-  { key: "props", label: "道具", patterns: /(?:\\b(car|sedan|vehicle|phone|mobile|sword|saber|ring|mirror|ruler|talisman|lamp|table|chair|washer|dryer|machine|prop|object)\\b|道具|轿车|汽车|手机|宝剑|戒指|灵镜|玄尺|护符|灯|桌子|椅子|洗衣机)/i },
-  { key: "scene", label: "场景", patterns: /(?:\\b(room|interior|exterior|street|road|school|driving school|restaurant|shop|store|warehouse|parking lot|office)\\b|场景|室内|室外|街道|道路|驾校|饭店|餐馆|商店|仓库|停车场|办公室)/i },
-  { key: "audios", label: "参考音频", patterns: /(?:\\b(voice|speaking|says|said|dialogue|dialog|narration|narrator|audio reference)\\b|参考音频|说话|台词|旁白|声音)/i }
+  { key: "character", label: "人物", patterns: /(?:\b(man|woman|boy|girl|person|people|character|driver|teacher|student|shopkeeper)\b|老板|人物|男人|女人|男孩|女孩|司机|教练|老师|学生|萧景珩|苏小满)/i },
+  { key: "props", label: "道具", patterns: /(?:\b(car|sedan|vehicle|phone|mobile|sword|saber|ring|mirror|ruler|talisman|lamp|table|chair|washer|dryer|machine|prop|object)\b|道具|轿车|汽车|手机|宝剑|戒指|灵镜|玄尺|护符|灯|桌子|椅子|洗衣机)/i },
+  { key: "scene", label: "场景", patterns: /(?:\b(room|interior|exterior|street|road|school|driving school|restaurant|shop|store|warehouse|parking lot|office)\b|场景|室内|室外|街道|道路|驾校|饭店|餐馆|商店|仓库|停车场|办公室)/i },
+  { key: "audios", label: "参考音频", patterns: /(?:\b(voice|speaking|says|said|dialogue|dialog|narration|narrator|audio reference)\b|参考音频|说话|台词|旁白|声音)/i }
 ];
 
 function legacyReport(prompt, images, audios) {
@@ -164,8 +164,7 @@ export function buildAssetMatchReport(prompt, images, audios) {
       .filter(item => item.match)
       .sort((a, b) => b.match.score - a.match.score)[0];
     if (exact) {
-      const entry = { ...exact, reference: ref };
-      report.matches.push(entry);
+      report.matches.push({ ...exact, reference: ref });
       report.references.push({ ...ref, status: "matched", asset: exact.asset, match: exact.match });
       continue;
     }
@@ -181,9 +180,7 @@ export function buildAssetMatchReport(prompt, images, audios) {
       key: ref.kind,
       label: ref.label,
       term: ref.identity || ref.label,
-      reason: ref.identity
-        ? "没有找到与 identity 完全匹配的素材"
-        : "引用缺少 identity，无法准确定位素材",
+      reason: ref.identity ? "没有找到与 identity 完全匹配的素材" : "引用缺少 identity，无法准确定位素材",
       reference: ref,
       candidates: candidates.map(item => ({ asset: item.asset, match: item.match }))
     };
