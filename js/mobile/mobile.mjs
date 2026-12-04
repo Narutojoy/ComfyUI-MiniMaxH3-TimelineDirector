@@ -842,12 +842,12 @@ function renderMobileAssetMatchPanel(segment) {
       ${matches.map(item=>{
         const asset=item.asset,id=String(asset.id),checked=mobileMatchSelection.has(id);
         const label=item.kind==="images"?"图片 · "+(asset.group==="props"?"道具":asset.group==="scene"?"场景":"人物"):"音频 · 参考音频";
-        return `<label class="mobile-match-row">${item.kind==="images"?`<img src="${escapeHTML(mediaURL(asset.file))}" alt="">`:'<span class="mobile-audio-symbol">♫</span>'}
+        return `<div class="mobile-match-row">${item.kind==="images"?`<img src="${escapeHTML(mediaURL(asset.file))}" alt="">`:'<span class="mobile-audio-symbol">♫</span>'}
           <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${escapeHTML(item.reference?.label || label)} · ${item.match.method === "fuzzy" ? "疑似匹配 " + Math.round(item.match.confidence * 100) + "% · " : "精确匹配 · "}候选词：${escapeHTML(item.match.term)}</small>
           ${item.match.method === "fuzzy" && item.reference?.identity ? `<button type="button" class="mobile-secondary" data-confirm-mobile-alias="${escapeHTML(id)}" data-alias-kind="${item.kind}" data-alias-value="${escapeHTML(item.reference.identity)}">确认对应关系并记住</button>` : ""}
           </span>
           <input type="checkbox" data-mobile-match-choice="${escapeHTML(id)}" ${checked?"checked":""}>
-        </label>`;
+        </div>`;
       }).join("")}
       <button type="button" class="mobile-secondary full-width" id="apply-mobile-asset-matches">添加已选素材（${mobileMatchSelection.size}）</button>
     </section>`;
