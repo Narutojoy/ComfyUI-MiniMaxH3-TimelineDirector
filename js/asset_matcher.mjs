@@ -207,7 +207,7 @@ export function buildAssetMatchReport(prompt, images, audios) {
       reference: ref,
       candidates: candidates.map(item => ({ asset: item.asset, match: item.match }))
     };
-    report.missing.push(missing);
+    if (!candidates.length) report.missing.push(missing);
     report.references.push({ ...ref, status: candidates.length ? "suggested" : "missing", candidates: missing.candidates });
   }
   report.matches.sort((a, b) => a.reference.index - b.reference.index);
