@@ -27,6 +27,7 @@ from .drift_control_av import (
     install_drift_control_av_model,
 )
 from .selflift_runtime.h3_upscaler import checkpoint_is_h3_compatible
+from .mobile_sync import _route_segment_progress
 from .minimax_h3_timeline_director import (
     TimelinePlan,
     _require_timeline_plan,
@@ -82,6 +83,7 @@ def _send_timeline_segment_progress(finite, index, status, error=None):
     if error:
         payload["error"] = str(error)[:500]
     print(f"[MiniMaxH3 Timeline Progress] SEND {payload}")
+    _route_segment_progress(payload)
     # Broadcast to connected ComfyUI frontends. PromptServer.client_id is not
     # a reliable owner for an expanded-graph node: it can refer to another
     # browser session (or be unset) by the time this internal node executes.
