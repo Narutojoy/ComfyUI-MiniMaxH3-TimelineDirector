@@ -220,6 +220,81 @@ async def mobile_run(request: web.Request) -> web.Response:
     })
 
 
+@PromptServer.instance.routes.get("/minimax_h3_timeline/mobile/status")
+async def mobile_status(request: web.Request) -> web.Response:
+    try:
+        session = await _get_session(request)
+    except web.HTTPException:
+        raise
+
+    prompt_server = PromptServer.instance
+    running, pending = prompt_server.prompt_queue.get_current_queue_volatile()
+    queue_status = {
+        "queue_running": [item for raw in running if (item := _queue_item(raw))],
+        "queue_pending": [item for raw in pending if (item := _queue_item(raw))],
+    }
+
+    owned_running = []
+    owned_pending = []
+    for raw in running:
+        item = _queue_item(raw)
+        if item and item["prompt_id"] in session.prompt_ids:
+            owned_running.append(item)
+    for raw in pending:
+        item = _queue_item(raw)
+        if item and item["prompt_id"] in session.prompt_ids:
+            owned_pending.append(item)
+
+    next_item = owned_running[0] if owned_running else (
+        min(owned_pending, key=lambda item: item.get("number", 0)) if owned_pending else None
+    )
+    if next_item:
+        prompt_id = next_item["prompt_id"]
+        session.active_prompt_id = prompt_id
+        current = session.execution_status
+        if owned_running:
+            if current.get("prompt_id") != prompt_id or current.get("status") not in {"running", "stopping"}:
+                session.execution_status = {
+                    "type": "execution_status",
+                    "status": "running",
+                    "prompt_id": prompt_id,
+                }
+        elif current.get("prompt_id") != prompt_id or current.get("status") != "queued":
+            session.execution_status = {
+                "type": "execution_status",
+                "status": "queued",
+                "prompt_id": prompt_id,
+            }
+    elif session.active_prompt_id:
+        prompt_id = session.active_prompt_id
+        history = prompt_server.prompt_queue.get_history(
+            prompt_id=prompt_id, map_function=lambda item: item
+        )
+        entry = history.get(prompt_id) if isinstance(history, dict) else None
+        if isinstance(entry, dict):
+            status_data = entry.get("status") or {}
+            status_str = str(status_data.get("status_str") or "").lower()
+            if session.execution_status.get("status") == "stopping":
+                terminal_status = "interrupted"
+            elif status_str == "success" or status_data.get("completed") is True:
+                terminal_status = "completed"
+            else:
+                terminal_status = "failed"
+            session.execution_status = {
+                "type": "execution_status",
+                "status": terminal_status,
+                "prompt_id": prompt_id,
+            }
+            session.active_prompt_id = ""
+    return web.json_response({
+        "node_uuid": session.node_uuid,
+        "revision": session.revision,
+        "snapshot_revision": session.snapshot_revision,
+        "queue_status": queue_status,
+        "execution_status": session.execution_status,
+    })
+
+
 @PromptServer.instance.routes.post("/minimax_h3_timeline/mobile/interrupt")
 async def mobile_interrupt(request: web.Request) -> web.Response:
     try:
