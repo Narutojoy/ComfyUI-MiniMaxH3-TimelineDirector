@@ -1,0 +1,242 @@
+"""Direct mobile submission and targeted interruption for Timeline Director V2."""
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import time
+import uuid
+from typing import Any
+
+from aiohttp import web
+import execution
+from server import PromptServer
+
+from .mobile_snapshot import _snapshot_path
+from .mobile_sync import _broadcast, _get_session, _valid_state
+
+log = logging.getLogger("MiniMaxH3TimelineDirector.MobileExecution")
+MAX_COMMAND_BYTES = 4096
+
+
+async def _read_command(request: web.Request) -> dict[str, Any]:
+    if request.content_length is not None and request.content_length > MAX_COMMAND_BYTES:
+        raise web.HTTPRequestEntityTooLarge(max_size=MAX_COMMAND_BYTES, actual_size=request.content_length)
+    raw = await request.read()
+    if len(raw) > MAX_COMMAND_BYTES:
+        raise web.HTTPRequestEntityTooLarge(max_size=MAX_COMMAND_BYTES, actual_size=len(raw))
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("request body must be valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("request body must be a JSON object")
+    return payload
+
+
+def _queue_item(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, (tuple, list)) or len(item) < 2:
+        return None
+    prompt_id = item[1]
+    if not isinstance(prompt_id, str):
+        return None
+    extra = item[3] if len(item) > 3 and isinstance(item[3], dict) else {}
+    return {
+        "prompt_id": prompt_id[:128],
+        "label": "手机导演台任务",
+        "number": item[0] if isinstance(item[0], (int, float)) else 0,
+        "create_time": extra.get("create_time", 0),
+    }
+
+
+def _queue_status(prompt_server) -> dict[str, list[dict[str, Any]]]:
+    running, pending = prompt_server.prompt_queue.get_current_queue_volatile()
+    return {
+        "queue_running": [item for raw in running if (item := _queue_item(raw))],
+        "queue_pending": [item for raw in pending if (item := _queue_item(raw))],
+    }
+
+
+async def _publish_queue(session, prompt_server) -> None:
+    status = _queue_status(prompt_server)
+    session.queue_status = status
+    await _broadcast(session, {"type": "queue_status", **status})
+
+
+def _build_prompt_from_snapshot(session, expected_snapshot_revision: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    path = _snapshot_path(session.node_uuid)
+    if not path.is_file():
+        raise FileNotFoundError("workflow_snapshot_missing")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ValueError("stored_snapshot_corrupt") from exc
+    if not isinstance(record, dict) or record.get("node_uuid") != session.node_uuid:
+        raise ValueError("snapshot_identity_mismatch")
+    current_revision = record.get("snapshot_revision")
+    if not isinstance(current_revision, int) or current_revision != expected_snapshot_revision:
+        raise RuntimeError("snapshot_revision_conflict")
+    output = record.get("output")
+    if not isinstance(output, dict) or not output:
+        raise ValueError("snapshot_api_prompt_missing")
+
+    execution_node_id = str(record.get("execution_node_id") or "")
+    node = output.get(execution_node_id)
+    if not isinstance(node, dict) or node.get("class_type") not in {
+        "MiniMaxH3TimelinePlanner", "MiniMaxH3TimelineDirector"
+    }:
+        raise ValueError("snapshot_director_node_missing")
+    inputs = node.get("inputs")
+    if not isinstance(inputs, dict) or "timeline_data" not in inputs:
+        raise ValueError("snapshot_timeline_data_missing")
+
+    # The mobile/desktop Director state is the canonical editable timeline
+    # payload. Apply it to a private copy of the saved API graph so the phone
+    # can run without a browser relay and without mutating the stored snapshot.
+    state = _valid_state(session.state)
+    prompt = copy.deepcopy(output)
+    prompt_node = prompt[execution_node_id]
+    prompt_inputs = prompt_node["inputs"]
+    prompt_inputs["timeline_data"] = json.dumps(
+        state, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
+    selection = state.get("selection")
+    if isinstance(selection, dict):
+        duration = selection.get("duration")
+        if isinstance(duration, (int, float)) and not isinstance(duration, bool):
+            prompt_inputs["generation_seconds"] = float(duration)
+    return prompt, record
+
+
+@PromptServer.instance.routes.post("/minimax_h3_timeline/mobile/run")
+async def mobile_run(request: web.Request) -> web.Response:
+    try:
+        session = await _get_session(request)
+        payload = await _read_command(request)
+        expected_revision = payload.get("expected_revision")
+        expected_snapshot_revision = payload.get("expected_snapshot_revision")
+        request_id = str(payload.get("request_id") or "")
+        uuid.UUID(request_id)
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool):
+            raise ValueError("expected_revision must be an integer")
+        if not isinstance(expected_snapshot_revision, int) or isinstance(expected_snapshot_revision, bool):
+            raise ValueError("expected_snapshot_revision must be an integer")
+        if expected_revision != session.revision:
+            return web.json_response({
+                "error": "revision_conflict",
+                "revision": session.revision,
+                "state": session.state,
+            }, status=409)
+        if session.execution_status.get("status") == "running":
+            return web.json_response({"error": "workflow_busy"}, status=409)
+        prompt, snapshot = _build_prompt_from_snapshot(session, expected_snapshot_revision)
+    except web.HTTPException:
+        raise
+    except FileNotFoundError as exc:
+        return web.json_response({"error": str(exc)}, status=404)
+    except RuntimeError as exc:
+        if str(exc) == "snapshot_revision_conflict":
+            return web.json_response({"error": str(exc)}, status=409)
+        return web.json_response({"error": str(exc)}, status=400)
+    except (ValueError, TypeError, AttributeError) as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    # Reuse the same validation and queue semantics as ComfyUI's native
+    # POST /prompt handler. Never enqueue an unvalidated API prompt.
+    prompt_server = PromptServer.instance
+    try:
+        prompt_request = prompt_server.trigger_on_prompt({"prompt": prompt})
+        if isinstance(prompt_request, dict) and isinstance(prompt_request.get("prompt"), dict):
+            prompt = prompt_request["prompt"]
+        prompt_server.node_replace_manager.apply_replacements(prompt)
+        prompt_id = str(uuid.uuid4())
+        valid = await execution.validate_prompt(prompt_id, prompt, None)
+    except Exception as exc:
+        log.exception("Mobile prompt validation failed")
+        return web.json_response({"error": "prompt_validation_exception", "message": str(exc)[:500]}, status=500)
+
+    if not valid[0]:
+        return web.json_response({"error": valid[1], "node_errors": valid[3]}, status=400)
+
+    extra_data: dict[str, Any] = {
+        "create_time": int(time.time() * 1000),
+        "m3td_mobile_node_uuid": session.node_uuid,
+        "m3td_snapshot_revision": snapshot["snapshot_revision"],
+        "m3td_director_revision": session.revision,
+        "comfy_usage_source": "m3td-mobile-director",
+    }
+    sensitive = {}
+    for key in execution.SENSITIVE_EXTRA_DATA_KEYS:
+        if key in extra_data:
+            sensitive[key] = extra_data.pop(key)
+
+    number = prompt_server.number
+    prompt_server.number += 1
+    prompt_server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], sensitive))
+
+    if not hasattr(session, "prompt_ids"):
+        session.prompt_ids = set()
+    session.prompt_ids.add(prompt_id)
+    session.active_prompt_id = prompt_id
+    session.execution_status = {
+        "type": "execution_status",
+        "status": "queued",
+        "prompt_id": prompt_id,
+        "snapshot_revision": snapshot["snapshot_revision"],
+        "revision": session.revision,
+    }
+    await _broadcast(session, session.execution_status)
+    await _publish_queue(session, prompt_server)
+    return web.json_response({
+        "ok": True,
+        "status": "queued",
+        "prompt_id": prompt_id,
+        "number": number,
+        "snapshot_revision": snapshot["snapshot_revision"],
+        "revision": session.revision,
+        "node_errors": valid[3],
+    })
+
+
+@PromptServer.instance.routes.post("/minimax_h3_timeline/mobile/interrupt")
+async def mobile_interrupt(request: web.Request) -> web.Response:
+    try:
+        session = await _get_session(request)
+        payload = await _read_command(request)
+        prompt_id = str(payload.get("prompt_id") or session.active_prompt_id or "")
+        uuid.UUID(prompt_id)
+    except web.HTTPException:
+        raise
+    except (ValueError, TypeError, AttributeError) as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    owned = getattr(session, "prompt_ids", set())
+    if prompt_id not in owned:
+        return web.json_response({"error": "prompt_not_owned_by_session"}, status=403)
+
+    prompt_server = PromptServer.instance
+    running = prompt_server.prompt_queue.interrupt_if_running(prompt_id)
+    if running:
+        session.execution_status = {
+            "type": "execution_status",
+            "status": "stopping",
+            "prompt_id": prompt_id,
+        }
+        await _broadcast(session, session.execution_status)
+        await _publish_queue(session, prompt_server)
+        return web.json_response({"ok": True, "status": "interrupt_requested", "prompt_id": prompt_id})
+
+    removed = prompt_server.prompt_queue.delete_queue_item(lambda item: len(item) > 1 and item[1] == prompt_id)
+    if removed:
+        session.execution_status = {
+            "type": "execution_status",
+            "status": "interrupted",
+            "prompt_id": prompt_id,
+        }
+        if getattr(session, "active_prompt_id", None) == prompt_id:
+            session.active_prompt_id = ""
+        await _broadcast(session, session.execution_status)
+        await _publish_queue(session, prompt_server)
+        return web.json_response({"ok": True, "status": "removed_from_queue", "prompt_id": prompt_id})
+
+    return web.json_response({"ok": False, "status": "not_active", "prompt_id": prompt_id}, status=409)
