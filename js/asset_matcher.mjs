@@ -28,10 +28,11 @@ function scoreOne(prompt, asset) {
     if (term.length < 2) continue;
     const hasCjk = /[\\u3400-\\u9fff]/.test(term);
     const words = term.split(" ").filter(Boolean);
-    const index = hasCjk
-      ? normalizedPrompt.indexOf(term)
-      : words.length > 0 && words.every(word => normalizedPrompt.split(" ").includes(word))
-        ? normalizedPrompt.indexOf(term)
+    const phraseIndex = normalizedPrompt.indexOf(term);
+    const index = phraseIndex >= 0
+      ? phraseIndex
+      : !hasCjk && words.length > 0 && words.every(word => normalizedPrompt.split(" ").includes(word))
+        ? Math.min(...words.map(word => normalizedPrompt.indexOf(word)).filter(value => value >= 0))
         : -1;
     if (index < 0) continue;
     const score = term.length + words.length * 4;
