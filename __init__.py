@@ -9,6 +9,7 @@ from .minimax_h3_timeline_director import (
 # Register the isolated mobile relay routes without changing node schemas.
 from . import mobile_sync as _mobile_sync
 from . import mobile_snapshot as _mobile_snapshot
+from . import mobile_execution as _mobile_execution
 
 from .minimax_h3_finite_segments import (
     MiniMaxH3FiniteLatentContinuation,
