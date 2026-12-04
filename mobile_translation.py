@@ -1,4 +1,4 @@
-"""DeepL fallback translation for unmatched asset references.
+"""Google-first translation with Baidu fallback for unmatched asset references.
 
 API credentials stay on the ComfyUI host and are never returned to browsers.
 Translations are cached locally so known identities do not consume API quota again.
@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import os
-import re
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +39,8 @@ def _store_path() -> Path:
 def _read_store() -> dict[str, Any]:
     path = _store_path()
     if not path.exists():
-        return {"version": 1, "enabled": False, "api_key": "", "translations": {}, "updated_at": 0}
+        return {"version": 2, "enabled": False, "google_api_key": "", "baidu_app_id": "",
+                "baidu_secret": "", "api_key": "", "translations": {}, "updated_at": 0}
     raw = path.read_bytes()
     if len(raw) > MAX_STORE_BYTES:
         raise ValueError("translation_settings_too_large")
@@ -46,7 +48,10 @@ def _read_store() -> dict[str, Any]:
     if not isinstance(value, dict) or not isinstance(value.get("translations", {}), dict):
         raise ValueError("translation_settings_corrupt")
     value.setdefault("enabled", False)
-    value.setdefault("api_key", "")
+    value.setdefault("google_api_key", "")
+    value.setdefault("baidu_app_id", "")
+    value.setdefault("baidu_secret", "")
+    value.setdefault("api_key", "")  # retain the earlier DeepL key as a tertiary fallback
     value.setdefault("translations", {})
     return value
 
@@ -81,7 +86,8 @@ def _write_store(value: dict[str, Any]) -> None:
 
 
 def _normal(value: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", value.casefold(), flags=re.UNICODE)).strip()
+    import re
+    return re.sub(r"\\s+", " ", re.sub(r"[^\\w]+", " ", value.casefold(), flags=__import__("re").UNICODE)).strip()
 
 
 def _cache_key(identity: str, description: str) -> str:
@@ -102,11 +108,68 @@ def _rate_limit(token: str) -> bool:
 
 def _safe_settings(value: dict[str, Any]) -> dict[str, Any]:
     return {
-        "provider": "DeepL",
+        "provider": "Google → Baidu",
         "enabled": bool(value.get("enabled")),
-        "configured": bool(str(value.get("api_key") or "").strip()),
+        "google_configured": bool(str(value.get("google_api_key") or "").strip()),
+        "baidu_configured": bool(str(value.get("baidu_app_id") or "").strip() and str(value.get("baidu_secret") or "").strip()),
+        "deepl_configured": bool(str(value.get("api_key") or "").strip()),
+        "configured": bool(str(value.get("google_api_key") or "").strip()
+                           or (str(value.get("baidu_app_id") or "").strip() and str(value.get("baidu_secret") or "").strip())
+                           or str(value.get("api_key") or "").strip()),
         "cached_count": len(value.get("translations") or {}),
     }
+
+
+async def _google_translate(client: aiohttp.ClientSession, api_key: str, texts: list[str]) -> list[str]:
+    form = [("q", item) for item in texts]
+    form.extend([("source", "en"), ("target", "zh-CN"), ("format", "text")])
+    async with client.post("https://translation.googleapis.com/language/translate/v2",
+                           params={"key": api_key}, data=form) as response:
+        data = await response.json(content_type=None)
+        if response.status != 200:
+            error = ((data.get("error") or {}).get("message") if isinstance(data, dict) else "") or "google_http_" + str(response.status)
+            raise RuntimeError("google_" + str(error)[:180])
+    rows = (data.get("data") or {}).get("translations") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or len(rows) != len(texts):
+        raise RuntimeError("google_invalid_response")
+    translated = [html.unescape(str(row.get("translatedText") or "")).strip() for row in rows]
+    if any(not item for item in translated):
+        raise RuntimeError("google_empty_translation")
+    return translated
+
+
+async def _baidu_translate(client: aiohttp.ClientSession, app_id: str, secret: str, texts: list[str]) -> list[str]:
+    translated: list[str] = []
+    for text in texts:
+        salt = str(int(time.time() * 1000))
+        sign = hashlib.md5((app_id + text + salt + secret).encode("utf-8")).hexdigest()
+        params = {"q": text, "from": "en", "to": "zh", "appid": app_id, "salt": salt, "sign": sign}
+        async with client.get("https://fanyi-api.baidu.com/api/trans/vip/translate", params=params) as response:
+            data = await response.json(content_type=None)
+            if response.status != 200 or not isinstance(data, dict):
+                raise RuntimeError("baidu_http_" + str(response.status))
+        rows = data.get("trans_result")
+        if not isinstance(rows, list) or not rows:
+            code = str(data.get("error_code") or "unknown")
+            raise RuntimeError("baidu_api_error_" + code)
+        translated.append(" ".join(str(row.get("dst") or "") for row in rows).strip())
+    if any(not item for item in translated):
+        raise RuntimeError("baidu_empty_translation")
+    return translated
+
+
+async def _deepl_translate(client: aiohttp.ClientSession, api_key: str, texts: list[str]) -> list[str]:
+    base_url = "https://api-free.deepl.com" if api_key.endswith(":fx") else "https://api.deepl.com"
+    async with client.post(base_url + "/v2/translate",
+                           headers={"Authorization": "DeepL-Auth-Key " + api_key, "Content-Type": "application/json"},
+                           json={"text": texts, "target_lang": "ZH"}) as response:
+        data = await response.json(content_type=None)
+        if response.status != 200:
+            raise RuntimeError("deepl_http_" + str(response.status))
+    rows = data.get("translations") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or len(rows) != len(texts):
+        raise RuntimeError("deepl_invalid_response")
+    return [str(row.get("text") or "").strip() for row in rows]
 
 
 @PromptServer.instance.routes.get("/minimax_h3_timeline/mobile/translation/settings")
@@ -135,18 +198,21 @@ async def translation_settings_put(request: web.Request) -> web.Response:
         enabled = payload.get("enabled", False)
         if not isinstance(enabled, bool):
             raise ValueError("enabled_must_be_boolean")
-        api_key = payload.get("api_key")
-        clear_key = payload.get("clear_key") is True
-        if api_key is not None and (not isinstance(api_key, str) or len(api_key.strip()) > 512):
-            raise ValueError("invalid_deepl_api_key")
+        fields = ("google_api_key", "baidu_app_id", "baidu_secret", "api_key")
+        for field in fields:
+            value = payload.get(field)
+            if value is not None and (not isinstance(value, str) or len(value.strip()) > 512):
+                raise ValueError("invalid_" + field)
         async with _lock:
             store = _read_store()
-            if clear_key:
-                store["api_key"] = ""
-            elif isinstance(api_key, str) and api_key.strip():
-                store["api_key"] = api_key.strip()
+            for field in fields:
+                value = payload.get(field)
+                if isinstance(value, str) and value.strip():
+                    store[field] = value.strip()
+                elif payload.get("clear_" + field) is True:
+                    store[field] = ""
             store["enabled"] = enabled
-            store["version"] = 1
+            store["version"] = 2
             store["updated_at"] = time.time()
             _write_store(store)
         return web.json_response({"ok": True, **_safe_settings(store)})
@@ -181,9 +247,14 @@ async def translation_translate(request: web.Request) -> web.Response:
             raise ValueError("no_translatable_identity")
         async with _lock:
             store = _read_store()
-        api_key = str(store.get("api_key") or "").strip()
-        if not api_key or not store.get("enabled"):
-            return web.json_response({"error": "deepl_not_configured_or_disabled"}, status=409)
+        if not store.get("enabled"):
+            return web.json_response({"error": "translation_not_enabled"}, status=409)
+        google_key = str(store.get("google_api_key") or "").strip()
+        baidu_app_id = str(store.get("baidu_app_id") or "").strip()
+        baidu_secret = str(store.get("baidu_secret") or "").strip()
+        deepl_key = str(store.get("api_key") or "").strip()
+        if not (google_key or (baidu_app_id and baidu_secret) or deepl_key):
+            return web.json_response({"error": "translation_provider_not_configured"}, status=409)
         token_digest = hashlib.sha256((request.headers.get("Authorization", "")).encode("utf-8")).hexdigest()
         if not _rate_limit(token_digest):
             return web.json_response({"error": "translation_rate_limited"}, status=429)
@@ -191,60 +262,55 @@ async def translation_translate(request: web.Request) -> web.Response:
         cache = store.get("translations") if isinstance(store.get("translations"), dict) else {}
         result: dict[str, dict[str, str]] = {}
         pending: list[dict[str, str]] = []
+        force = bool(payload.get("force"))
         for item in cleaned:
             key = _cache_key(item["identity"], item["description"])
             cached = cache.get(key)
-            if isinstance(cached, dict) and str(cached.get("translated") or "").strip():
-                result[_normal(item["identity"])] = {"translated": str(cached["translated"]), "cached": "true"}
+            if not force and isinstance(cached, dict) and str(cached.get("translated") or "").strip():
+                result[_normal(item["identity"])] = {"translated": str(cached["translated"]), "cached": "true", "provider": str(cached.get("provider") or "cache")}
             else:
                 pending.append({**item, "cache_key": key})
 
+        provider_used = ""
         if pending:
-            base_url = "https://api-free.deepl.com" if api_key.endswith(":fx") else "https://api.deepl.com"
-            texts = [
-                item["identity"] + (("\nContext: " + item["description"]) if item["description"] else "")
-                for item in pending
-            ]
+            texts = [item["identity"] + (("\\nContext: " + item["description"]) if item["description"] else "") for item in pending]
             timeout = aiohttp.ClientTimeout(total=25, connect=8)
-            try:
-                async with aiohttp.ClientSession(timeout=timeout) as client:
-                    async with client.post(
-                        base_url + "/v2/translate",
-                        headers={"Authorization": "DeepL-Auth-Key " + api_key, "Content-Type": "application/json"},
-                        json={"text": texts, "target_lang": "ZH"},
-                    ) as response:
-                        if response.status != 200:
-                            if response.status == 403:
-                                message = "deepl_auth_failed"
-                            elif response.status == 456:
-                                message = "deepl_quota_exceeded"
-                            elif response.status == 429:
-                                message = "deepl_rate_limited"
-                            else:
-                                message = "deepl_http_" + str(response.status)
-                            log.warning("DeepL translation request failed: HTTP %s", response.status)
-                            return web.json_response({"error": message}, status=502)
-                        data = await response.json()
-            except asyncio.TimeoutError:
-                return web.json_response({"error": "deepl_timeout"}, status=504)
-            except aiohttp.ClientError:
-                log.exception("DeepL network request failed")
-                return web.json_response({"error": "deepl_network_error"}, status=502)
+            failures: list[str] = []
+            async with aiohttp.ClientSession(timeout=timeout) as client:
+                translated_items: list[str] | None = None
+                if google_key:
+                    try:
+                        translated_items = await _google_translate(client, google_key, texts)
+                        provider_used = "Google"
+                    except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as exc:
+                        failures.append("Google: " + str(exc))
+                        log.warning("Google Translation failed; trying Baidu fallback: %s", exc)
+                if translated_items is None and baidu_app_id and baidu_secret:
+                    try:
+                        translated_items = await _baidu_translate(client, baidu_app_id, baidu_secret, texts)
+                        provider_used = "Baidu"
+                    except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as exc:
+                        failures.append("Baidu: " + str(exc))
+                        log.warning("Baidu Translation failed: %s", exc)
+                if translated_items is None and deepl_key:
+                    try:
+                        translated_items = await _deepl_translate(client, deepl_key, texts)
+                        provider_used = "DeepL"
+                    except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as exc:
+                        failures.append("DeepL: " + str(exc))
+                        log.warning("DeepL legacy fallback failed: %s", exc)
+                if translated_items is None:
+                    return web.json_response({"error": "translation_providers_failed", "details": failures[-3:]}, status=502)
 
-            translated_items = data.get("translations") if isinstance(data, dict) else None
-            if not isinstance(translated_items, list) or len(translated_items) != len(pending):
-                return web.json_response({"error": "deepl_invalid_response"}, status=502)
             now = time.time()
-            for item, translated_item in zip(pending, translated_items):
-                translated = str(translated_item.get("text") or "").strip() if isinstance(translated_item, dict) else ""
+            for item, translated in zip(pending, translated_items):
                 if not translated:
                     continue
                 cache[item["cache_key"]] = {
-                    "source": item["identity"],
-                    "translated": translated,
-                    "updated_at": now,
+                    "source": item["identity"], "translated": translated,
+                    "provider": provider_used, "updated_at": now,
                 }
-                result[_normal(item["identity"])] = {"translated": translated, "cached": "false"}
+                result[_normal(item["identity"])] = {"translated": translated, "cached": "false", "provider": provider_used}
             async with _lock:
                 latest = _read_store()
                 latest_cache = latest.get("translations") if isinstance(latest.get("translations"), dict) else {}
@@ -256,11 +322,16 @@ async def translation_translate(request: web.Request) -> web.Response:
                 latest["updated_at"] = now
                 _write_store(latest)
 
-        return web.json_response({"provider": "DeepL", "translations": result, "cached_count": len(cache)})
+        return web.json_response({"provider": provider_used or "cache", "translations": result, "cached_count": len(cache)})
     except web.HTTPException:
         raise
     except (ValueError, TypeError) as exc:
         return web.json_response({"error": str(exc) or "invalid_translation_request"}, status=400)
+    except asyncio.TimeoutError:
+        return web.json_response({"error": "translation_timeout"}, status=504)
+    except aiohttp.ClientError:
+        log.exception("Translation network request failed")
+        return web.json_response({"error": "translation_network_error"}, status=502)
     except Exception as exc:
         log.exception("Unexpected translation service error")
         return web.json_response({"error": str(exc) or "translation_service_failed"}, status=500)
