@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import re
@@ -204,6 +205,99 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
         "snapshot_revision": next_revision,
         "updated_at": record["updated_at"],
     })
+
+
+def _workflow_with_mobile_state(record: dict[str, Any], session) -> dict[str, Any]:
+    """Return a portable ComfyUI graph workflow with the latest mobile timeline embedded."""
+    workflow = copy.deepcopy(record.get("workflow"))
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("nodes"), list):
+        raise ValueError("stored_workflow_graph_missing")
+
+    execution_id = str(record.get("execution_node_id") or "")
+    matches = [
+        node for node in workflow["nodes"]
+        if isinstance(node, dict) and str(node.get("id") or "") == execution_id
+    ]
+    if len(matches) != 1:
+        raise ValueError("director_node_missing_from_workflow")
+    node = matches[0]
+    properties = node.get("properties")
+    if not isinstance(properties, dict) or str(properties.get("m3tdMobileUuid") or "") != session.node_uuid:
+        raise ValueError("director_node_identity_mismatch")
+
+    state = _mobile_sync._valid_state(session.state)
+    timeline_json = json.dumps(state, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    selection = state.get("selection")
+    duration = None
+    if isinstance(selection, dict):
+        raw_duration = selection.get("duration")
+        if isinstance(raw_duration, (int, float)) and not isinstance(raw_duration, bool):
+            duration = float(raw_duration)
+
+    widget_names = []
+    for input_item in node.get("inputs", []):
+        if not isinstance(input_item, dict):
+            continue
+        widget = input_item.get("widget")
+        if isinstance(widget, dict):
+            name = str(widget.get("name") or input_item.get("name") or "")
+            if name:
+                widget_names.append(name)
+
+    values = node.get("widgets_values")
+    named_values = node.get("widgets_values_named")
+    timeline_index = widget_names.index("timeline_data") if "timeline_data" in widget_names else None
+    duration_index = widget_names.index("generation_seconds") if "generation_seconds" in widget_names else None
+
+    updated = False
+    if isinstance(values, list):
+        if timeline_index is None or timeline_index >= len(values):
+            raise ValueError("timeline_data_widget_not_found_in_workflow")
+        values[timeline_index] = timeline_json
+        updated = True
+        if duration is not None and duration_index is not None and duration_index < len(values):
+            values[duration_index] = duration
+
+    if isinstance(named_values, dict):
+        named_values["timeline_data"] = timeline_json
+        if duration is not None and "generation_seconds" in named_values:
+            named_values["generation_seconds"] = duration
+        updated = True
+
+    if not updated:
+        raise ValueError("workflow_has_no_serialized_timeline_widget")
+    return workflow
+
+
+@PromptServer.instance.routes.get("/minimax_h3_timeline/mobile/workflow/export")
+async def mobile_workflow_export(request: web.Request) -> web.Response:
+    try:
+        session = await _get_snapshot_session(request)
+    except web.HTTPException:
+        raise
+
+    path = _snapshot_path(session.node_uuid)
+    if not path.is_file():
+        return web.json_response({"error": "workflow_snapshot_missing"}, status=404)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or record.get("node_uuid") != session.node_uuid:
+            raise ValueError("snapshot_identity_mismatch")
+        workflow = _workflow_with_mobile_state(record, session)
+        payload = _json_bytes(workflow)
+    except (OSError, ValueError, TypeError) as exc:
+        log.exception("Unable to export mobile workflow for %s", session.node_uuid)
+        return web.json_response({"error": str(exc) or "workflow_export_failed"}, status=500)
+
+    filename = "MiniMax_H3_Timeline_Director_" + session.node_uuid[:8] + ".json"
+    return web.Response(
+        body=payload,
+        content_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="' + filename + '"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @PromptServer.instance.routes.get("/minimax_h3_timeline/mobile/snapshot")
