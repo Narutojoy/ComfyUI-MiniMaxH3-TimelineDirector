@@ -27,15 +27,26 @@ _sampler_values_by_prompt: dict[str, dict[str, tuple[float, float]]] = {}
 
 
 def _register_sampler_nodes(prompt_id: str, prompt: dict[str, Any]) -> None:
-    sampler_ids = {
-        str(node_id)
-        for node_id, node in prompt.items()
-        if isinstance(node, dict)
-        and isinstance(node.get("class_type"), str)
-        and "sampler" in node["class_type"].lower()
-    }
+    sampler_steps: dict[str, float] = {}
+    for node_id, node in prompt.items():
+        if not isinstance(node, dict):
+            continue
+        class_type = node.get("class_type")
+        if not isinstance(class_type, str) or "sampler" not in class_type.lower():
+            continue
+        inputs = node.get("inputs")
+        steps = inputs.get("steps") if isinstance(inputs, dict) else None
+        if isinstance(steps, (int, float)) and not isinstance(steps, bool) and steps > 0:
+            sampler_steps[str(node_id)] = float(steps)
+        else:
+            sampler_steps[str(node_id)] = 0.0
+    sampler_ids = set(sampler_steps)
     _sampler_nodes_by_prompt[prompt_id] = sampler_ids
-    _sampler_values_by_prompt[prompt_id] = {}
+    # Preseed known step counts so the first sampler does not temporarily
+    # report 100% before a later sampler node starts.
+    _sampler_values_by_prompt[prompt_id] = {
+        node_id: (0.0, steps) for node_id, steps in sampler_steps.items() if steps > 0
+    }
     while len(_sampler_nodes_by_prompt) > 128:
         oldest = next(iter(_sampler_nodes_by_prompt))
         _sampler_nodes_by_prompt.pop(oldest, None)
