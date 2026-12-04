@@ -1,4 +1,5 @@
 import { createWindows, setWindowContributionDuration, applyGlobalOverlapFrames, editWindow } from "../segment_windows.mjs";
+import { buildAssetMatches } from "../asset_matcher.mjs?v=20261204-10";
 
 const helpDialog = document.querySelector("#connect-dialog");
 const pairInput = document.querySelector("#pair-code");
@@ -69,6 +70,8 @@ let socket = null;
 let reconnectTimer = 0;
 let reconnectDelay = 1000;
 let activePanel = "segments";
+let mobileMatchOpen = false;
+let mobileMatchSelection = new Set();
 let activeSegment = 0;
 let rememberedSegmentPromptScrollTop = 0;
 const rememberedPickerScrollLeftByPanel = { segments: 0, assets: 0 };
@@ -769,6 +772,30 @@ function incomingOverlapFrames(index) {
   return Number.isFinite(overlap) ? Math.max(0, Math.round(overlap)) : 0;
 }
 
+function renderMobileAssetMatchPanel(segment) {
+  if (!mobileMatchOpen) return "";
+  const matches = buildAssetMatches(String(segment?.prompt || ""), images(), audios());
+  if (!matches.length) return `
+    <section class="mobile-card">
+      <div class="mobile-card-heading"><h3>素材匹配结果</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
+      <p class="mobile-hint">没有找到匹配项。请先给素材设置匹配词，支持中文名称和英文关键词。</p>
+    </section>`;
+  return `
+    <section class="mobile-card">
+      <div class="mobile-card-heading"><h3>素材匹配推荐（${matches.length}）</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
+      <p class="mobile-hint">根据本段提示词与素材匹配词推荐。勾选后确认添加，不会覆盖已有素材。</p>
+      ${matches.map(item=>{
+        const asset=item.asset,id=String(asset.id),checked=mobileMatchSelection.has(id);
+        const label=item.kind==="images"?"图片 · "+(asset.group==="props"?"道具":asset.group==="scene"?"场景":"人物"):"音频 · 参考音频";
+        return `<label class="mobile-match-row">${item.kind==="images"?`<img src="${escapeHTML(mediaURL(asset.file))}" alt="">`:'<span class="mobile-audio-symbol">♫</span>'}
+          <span class="mobile-match-copy"><strong>${escapeHTML(asset.name||asset.file)}</strong><small>${label} · 命中：${escapeHTML(item.match.term)}</small></span>
+          <input type="checkbox" data-mobile-match-choice="${escapeHTML(id)}" ${checked?"checked":""}>
+        </label>`;
+      }).join("")}
+      <button type="button" class="mobile-secondary full-width" id="apply-mobile-asset-matches">添加已选素材（${mobileMatchSelection.size}）</button>
+    </section>`;
+}
+
 function renderSegmentPicker() {
   return `<div class="mobile-segment-picker">${segments().map((segment,index)=>`
     <button type="button" class="mobile-segment-chip ${index===activeSegment?"active":""} ${segment.enabled===false?"disabled":""}" data-select-mobile-segment="${index}">
@@ -810,9 +837,10 @@ function renderSegmentsPanel() {
       <p class="mobile-hint">时长调整沿用电脑端相同的 H3 帧对齐与后续分段联动算法。</p>
     </section>
     <section class="mobile-card">
-      <div class="mobile-card-heading"><h3>本段提示词</h3><span>直接写入原始数据</span></div>
+      <div class="mobile-card-heading"><h3>本段提示词</h3><button type="button" class="mobile-secondary" id="match-mobile-assets">找素材</button></div>
       <textarea id="segment-prompt" class="mobile-prompt" rows="8" placeholder="输入本段的 H3 提示词…">${escapeHTML(segment.prompt||"")}</textarea>
     </section>
+    ${renderMobileAssetMatchPanel(segment)}
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>本段素材引用</h3><span>图片最多 9 个 · 音频最多 3 个</span></div>
       ${canCopyPreviousAssets ? '<button type="button" class="mobile-secondary full-width" id="copy-previous-segment-assets">复制上一段资产（图片 + 音频）</button>' : ""}
@@ -830,8 +858,41 @@ function renderSegmentsPanel() {
       <textarea id="global-prompt" class="mobile-prompt" rows="5" placeholder="输入全局提示词…">${escapeHTML(currentState.globalPrompt||"")}</textarea>
     </section>`;
   editorContent.querySelectorAll("[data-select-mobile-segment]").forEach(button=>button.addEventListener("click",()=>{
-    activeSegment=Number(button.dataset.selectMobileSegment);syncActiveSelection();scheduleSave();renderPanel();
+    activeSegment=Number(button.dataset.selectMobileSegment);mobileMatchOpen=false;mobileMatchSelection.clear();syncActiveSelection();scheduleSave();renderPanel();
   }));
+  editorContent.querySelector("#match-mobile-assets")?.addEventListener("click",()=>{
+    mobileMatchOpen=true;mobileMatchSelection.clear();
+    for(const item of buildAssetMatches(segment.prompt,images(),audios()))mobileMatchSelection.add(String(item.asset.id));
+    renderPanel();
+  });
+  editorContent.querySelector("#close-mobile-asset-match")?.addEventListener("click",()=>{
+    mobileMatchOpen=false;mobileMatchSelection.clear();renderPanel();
+  });
+  editorContent.querySelectorAll("[data-mobile-match-choice]").forEach(input=>input.addEventListener("change",()=>{
+    const id=String(input.dataset.mobileMatchChoice);
+    if(input.checked)mobileMatchSelection.add(id);else mobileMatchSelection.delete(id);
+    const apply=editorContent.querySelector("#apply-mobile-asset-matches");
+    if(apply)apply.textContent="添加已选素材（"+mobileMatchSelection.size+"）";
+  }));
+  editorContent.querySelector("#apply-mobile-asset-matches")?.addEventListener("click",()=>{
+    let added=0,skipped=0;
+    for(const id of mobileMatchSelection){
+      const image=images().find(item=>String(item.id)===id),audio=audios().find(item=>String(item.id)===id);
+      if(image){
+        segment.images=segment.images||[];
+        if(segment.images.some(value=>String(value)===id))continue;
+        if(segment.images.length>=9){skipped++;continue;}
+        segment.images.push(image.id);added++;
+      }else if(audio){
+        segment.audios=segment.audios||[];
+        if(segment.audios.some(value=>String(value)===id))continue;
+        if(segment.audios.length>=3){skipped++;continue;}
+        segment.audios.push(audio.id);added++;
+      }
+    }
+    mobileMatchOpen=false;mobileMatchSelection.clear();scheduleSave();renderPanel();
+    feedback("已添加 "+added+" 项素材"+(skipped?"；"+skipped+" 项因引用数量达到上限未添加":""),"success");
+  });
   editorContent.querySelector("#apply-segment-count").addEventListener("click",()=>{
     const count=Math.max(1,Math.min(64,Math.floor(Number(editorContent.querySelector("#segment-count").value)||1)));
     const previous=segments();
@@ -1013,7 +1074,7 @@ function renderAssetsPanel() {
     const assigned=segment?.images?.some(id=>String(id)===String(asset.id));
     return `<article class="mobile-asset-card">
       <img src="${escapeHTML(mediaURL(asset.file))}" alt="">
-      <div class="mobile-asset-info"><input class="mobile-asset-name" data-rename-image="${escapeHTML(asset.id)}" value="${escapeHTML(asset.name)}" aria-label="图片名称"><small>${category}</small>
+      <div class="mobile-asset-info"><input class="mobile-asset-name" data-rename-image="${escapeHTML(asset.id)}" value="${escapeHTML(asset.name)}" aria-label="图片名称"><small>${category}</small><input class="mobile-asset-alias" data-alias-image="${escapeHTML(asset.id)}" value="${escapeHTML(asset.matchAliases||"")}" placeholder="匹配词：Xiao Jingheng, delivery uniform">
         <select data-image-category="${escapeHTML(asset.id)}">${imageCategories.map(([key,label])=>`<option value="${key}" ${(asset.group||"character")===key?"selected":""}>${label}</option>`).join("")}</select>
       </div>
       <label class="mobile-assign"><input type="checkbox" data-assign-image="${escapeHTML(asset.id)}" ${assigned?"checked":""}>加入本段</label>
@@ -1024,7 +1085,7 @@ function renderAssetsPanel() {
     const category=audioCategories.find(([key])=>key===(asset.audioGroup||"ref"))?.[1]||"音频参考";
     const assigned=segment?.audios?.some(id=>String(id)===String(asset.id));
     return `<article class="mobile-asset-card audio-card">
-      <div class="mobile-audio-symbol">♫</div><div class="mobile-asset-info"><input class="mobile-asset-name" data-rename-audio="${escapeHTML(asset.id)}" value="${escapeHTML(asset.name)}" aria-label="音频名称"><small>${category}</small>
+      <div class="mobile-audio-symbol">♫</div><div class="mobile-asset-info"><input class="mobile-asset-name" data-rename-audio="${escapeHTML(asset.id)}" value="${escapeHTML(asset.name)}" aria-label="音频名称"><small>${category}</small><input class="mobile-asset-alias" data-alias-audio="${escapeHTML(asset.id)}" value="${escapeHTML(asset.matchAliases||"")}" placeholder="匹配词：Xiao Jingheng, male voice">
         <select data-audio-category="${escapeHTML(asset.id)}">${audioCategories.map(([key,label])=>`<option value="${key}" ${(asset.audioGroup||"ref")===key?"selected":""}>${label}</option>`).join("")}</select>
         <select data-audio-mode="${escapeHTML(asset.id)}"><option value="reference" ${asset.audioMode!=="locked"?"selected":""}>参考音频</option><option value="locked" ${asset.audioMode==="locked"?"selected":""}>锁定音频</option></select>
       </div>
@@ -1215,6 +1276,14 @@ function renderAssetsPanel() {
   editorContent.querySelectorAll("[data-rename-audio]").forEach(input=>input.addEventListener("change",()=>{
     const asset=audios().find(item=>String(item.id)===input.dataset.renameAudio);
     if(asset){asset.name=input.value.trim()||asset.name;scheduleSave();renderPanel();}
+  }));
+  editorContent.querySelectorAll("[data-alias-image]").forEach(input=>input.addEventListener("change",()=>{
+    const asset=images().find(item=>String(item.id)===input.dataset.aliasImage);
+    if(asset){asset.matchAliases=input.value.trim();scheduleSave();feedback("图片匹配词已保存。","success");}
+  }));
+  editorContent.querySelectorAll("[data-alias-audio]").forEach(input=>input.addEventListener("change",()=>{
+    const asset=audios().find(item=>String(item.id)===input.dataset.aliasAudio);
+    if(asset){asset.matchAliases=input.value.trim();scheduleSave();feedback("音频匹配词已保存。","success");}
   }));
   editorContent.querySelectorAll("[data-move-image]").forEach(button=>button.addEventListener("click",()=>{
     const list=currentState.images||[],index=list.findIndex(item=>String(item.id)===button.dataset.moveImage);
