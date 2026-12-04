@@ -1432,7 +1432,7 @@ function renderAssetsPanel() {
     const kind=button.dataset.editMobileAlias,id=String(button.dataset.assetId);
     const asset=(kind==="images"?images():audios()).find(item=>String(item.id)===id);
     if(!asset)return;
-    const value=prompt("请输入匹配词，中文或英文均可，多个词用逗号分隔。\n例如：Xiao Jingheng, silver-haired man, delivery uniform",String(asset.matchAliases||""));
+    const value=prompt("素材："+String(asset.name||"未命名")+"\n当前匹配词："+(asset.matchAliases||"尚未设置")+"\n\n请输入中文或英文匹配词，多个词用逗号分隔。\n例如：security captain, uniform, 保安队长",String(asset.matchAliases||""));
     if(value===null)return;
     asset.matchAliases=value.trim();scheduleSave();void persistAssetAliases().then(()=>feedback("匹配词已保存到电脑端素材库。","success")).catch(error=>feedback("匹配词同步失败："+error.message,"error"));renderPanel();
   }));
