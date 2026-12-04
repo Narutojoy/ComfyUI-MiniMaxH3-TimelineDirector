@@ -193,7 +193,46 @@ function semanticScore(referenceText, asset, kind) {
   let matchedWeight = 0;
   let coreHit = false;
   for (const entry of SEMANTIC_DICTIONARY) {
-    const escaped = entry.en.replace(/[.*+?^$()|[\]\\]/g, "\\function legacyReport(prompt, images, audios) {");
+    const escaped = entry.en.replace(/[.*+?^$()|[\]\\]/g, "\\
+function translationScore(translatedText, asset) {
+  const source = normalizeMatchText(translatedText).replace(/\s+/g, "");
+  if (!source || !/[\u3400-\u9fff]/.test(source)) return null;
+  let best = null;
+  for (const rawTerm of termsFor(asset)) {
+    const term = normalizeMatchText(rawTerm).replace(/\s+/g, "");
+    if (term.length < 2 || !/[\u3400-\u9fff]/.test(term)) continue;
+    let common = 0;
+    if (source.includes(term)) common = term.length;
+    else if (term.includes(source)) common = source.length;
+    else {
+      let previous = new Array(term.length + 1).fill(0);
+      for (let i = 1; i <= source.length; i++) {
+        const current = new Array(term.length + 1).fill(0);
+        for (let j = 1; j <= term.length; j++) {
+          if (source[i - 1] === term[j - 1]) {
+            current[j] = previous[j - 1] + 1;
+            common = Math.max(common, current[j]);
+          }
+        }
+        previous = current;
+      }
+    }
+    const confidence = common / Math.min(source.length, term.length);
+    if (common >= 2 && confidence >= 0.40 && (!best || confidence > best.confidence)) {
+      best = {
+        score: Math.round(confidence * 100),
+        confidence: Math.min(0.94, confidence),
+        term: "DeepL：" + translatedText + " → " + rawTerm,
+        index: 0,
+        method: "translation",
+        hitWords: [rawTerm]
+      };
+    }
+  }
+  return best;
+}
+
+function legacyReport(prompt, images, audios) {");
     if (!new RegExp("(?:^| )" + escaped + "(?:$| )", "i").test(source)) continue;
     if (entry.group !== group) continue;
     if (entry.en === "dormant" && /(?:^| )dormant form(?:$| )/i.test(source)) continue;
@@ -240,7 +279,7 @@ function legacyReport(prompt, images, audios) {
   return { matches, suggestions: [], missing, references: [], normalizedPrompt: normalizeMatchText(prompt) };
 }
 
-export function buildAssetMatchReport(prompt, images, audios) {
+export function buildAssetMatchReport(prompt, images, audios, translations = {}) {
   const references = parseReferences(prompt);
   if (!references.length) return legacyReport(prompt, images, audios);
 
@@ -272,8 +311,19 @@ export function buildAssetMatchReport(prompt, images, audios) {
       .map(item => ({ ...item, match: semanticScore(referenceText, item.asset, item.kind) }))
       .filter(item => item.match && item.match.confidence >= 0.28)
       .sort((a, b) => b.match.confidence - a.match.confidence);
+    const translationRecord = translations && typeof translations === "object"
+      ? translations[normalizeMatchText(identityText)]
+      : null;
+    const translatedText = typeof translationRecord === "string"
+      ? translationRecord
+      : [translationRecord?.translated, translationRecord?.context_translated].filter(Boolean).join(" ");
+    const translationCandidates = translatedText
+      ? pool.map(item => ({ ...item, match: translationScore(translatedText, item.asset) }))
+        .filter(item => item.match)
+        .sort((a, b) => b.match.confidence - a.match.confidence)
+      : [];
     const uniqueCandidates = new Map();
-    for (const item of [...fuzzyCandidates, ...semanticCandidates]) {
+    for (const item of [...fuzzyCandidates, ...semanticCandidates, ...translationCandidates]) {
       const key = String(item.asset.id ?? item.asset.file ?? item.asset.name);
       const previous = uniqueCandidates.get(key);
       if (!previous || item.match.confidence > previous.match.confidence) uniqueCandidates.set(key, item);
