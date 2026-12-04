@@ -558,7 +558,7 @@ class TimelineDirectorUI {
     if(!uuid)return;
     let token="";
     try{token=localStorage.getItem("m3td-mobile-desktop-token:"+uuid)||"";}catch(_){}
-    if(!token)return;
+    if(!token)throw new Error("请先完成手机配对，才能将匹配词保存到电脑端素材库");
     const assets={};
     for(const [kind,list] of [["images",this.state.images],["audios",this.state.audios]]){
       for(const asset of list||[])assets[kind+"|"+String(asset.file||"").replace(/\\/g,"/")]=String(asset.matchAliases||"");
