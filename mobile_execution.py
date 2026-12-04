@@ -13,7 +13,7 @@ import execution
 from server import PromptServer
 
 from .mobile_snapshot import _snapshot_path
-from .mobile_sync import _broadcast, _get_session, _valid_state
+from .mobile_sync import _broadcast, _get_session, _lock, _valid_state
 
 log = logging.getLogger("MiniMaxH3TimelineDirector.MobileExecution")
 MAX_COMMAND_BYTES = 4096
@@ -121,6 +121,9 @@ async def mobile_run(request: web.Request) -> web.Response:
             raise ValueError("expected_revision must be an integer")
         if not isinstance(expected_snapshot_revision, int) or isinstance(expected_snapshot_revision, bool):
             raise ValueError("expected_snapshot_revision must be an integer")
+        if request_id in session.run_requests:
+            existing_prompt_id = session.run_requests[request_id]
+            return web.json_response({"ok": True, "status": "already_queued", "prompt_id": existing_prompt_id, "revision": session.revision})
         if expected_revision != session.revision:
             return web.json_response({
                 "error": "revision_conflict",
@@ -170,21 +173,31 @@ async def mobile_run(request: web.Request) -> web.Response:
         if key in extra_data:
             sensitive[key] = extra_data.pop(key)
 
-    number = prompt_server.number
-    prompt_server.number += 1
-    prompt_server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], sensitive))
-
-    if not hasattr(session, "prompt_ids"):
-        session.prompt_ids = set()
-    session.prompt_ids.add(prompt_id)
-    session.active_prompt_id = prompt_id
-    session.execution_status = {
-        "type": "execution_status",
-        "status": "queued",
-        "prompt_id": prompt_id,
-        "snapshot_revision": snapshot["snapshot_revision"],
-        "revision": session.revision,
-    }
+    async with _lock:
+        if expected_revision != session.revision:
+            return web.json_response({
+                "error": "revision_conflict",
+                "revision": session.revision,
+                "state": session.state,
+            }, status=409)
+        if request_id in session.run_requests:
+            existing_prompt_id = session.run_requests[request_id]
+            return web.json_response({"ok": True, "status": "already_queued", "prompt_id": existing_prompt_id, "revision": session.revision})
+        number = prompt_server.number
+        prompt_server.number += 1
+        prompt_server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], sensitive))
+        session.prompt_ids.add(prompt_id)
+        session.run_requests[request_id] = prompt_id
+        if len(session.run_requests) > 128:
+            session.run_requests.pop(next(iter(session.run_requests)))
+        session.active_prompt_id = prompt_id
+        session.execution_status = {
+            "type": "execution_status",
+            "status": "queued",
+            "prompt_id": prompt_id,
+            "snapshot_revision": snapshot["snapshot_revision"],
+            "revision": session.revision,
+        }
     await _broadcast(session, session.execution_status)
     await _publish_queue(session, prompt_server)
     return web.json_response({
