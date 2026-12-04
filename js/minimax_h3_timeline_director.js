@@ -561,7 +561,7 @@ class TimelineDirectorUI {
     if(!token)return;
     const assets={};
     for(const [kind,list] of [["images",this.state.images],["audios",this.state.audios]]){
-      for(const asset of list||[])assets[kind+"|"+String(asset.file||"").replace(/\\\\/g,"/")]=String(asset.matchAliases||"");
+      for(const asset of list||[])assets[kind+"|"+String(asset.file||"").replace(/\\/g,"/")]=String(asset.matchAliases||"");
     }
     const response=await fetch(api.apiURL("/minimax_h3_timeline/mobile/asset-aliases"),{
       method:"PUT",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({assets})
