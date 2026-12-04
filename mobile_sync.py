@@ -183,7 +183,8 @@ async def _send_to_role(session: MobileSession, role: str, message: dict[str, An
 
 async def _deliver_segment_progress(payload: dict[str, Any]) -> None:
     node_id = str(payload.get("node_id") or "")
-    if not node_id:
+    node_uuid = str(payload.get("node_uuid") or "")
+    if not node_id or not node_uuid:
         return
     prompt_server = PromptServer.instance
     try:
@@ -191,7 +192,7 @@ async def _deliver_segment_progress(payload: dict[str, Any]) -> None:
     except Exception:
         running = []
     for session in tuple(_sessions.values()):
-        if session.planner_node_id != node_id:
+        if session.planner_node_id != node_id or session.node_uuid != node_uuid:
             continue
         prompt_id = ""
         for item in running:
