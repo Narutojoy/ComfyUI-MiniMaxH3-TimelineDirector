@@ -48,6 +48,8 @@ class MobileSession:
     prompt_ids: set[str] = field(default_factory=set)
     active_prompt_id: str = ""
     run_requests: dict[str, str] = field(default_factory=dict)
+    planner_node_id: str = ""
+    snapshot_revision: int = 0
 
 
 def _json_size(value: Any) -> int:
@@ -177,6 +179,64 @@ async def _send_to_role(session: MobileSession, role: str, message: dict[str, An
         session.sockets.discard(peer)
         session.socket_roles.pop(peer, None)
     return delivered
+
+
+async def _deliver_segment_progress(payload: dict[str, Any]) -> None:
+    node_id = str(payload.get("node_id") or "")
+    if not node_id:
+        return
+    prompt_server = PromptServer.instance
+    try:
+        running, _pending = prompt_server.prompt_queue.get_current_queue_volatile()
+    except Exception:
+        running = []
+    for session in tuple(_sessions.values()):
+        if session.planner_node_id != node_id:
+            continue
+        prompt_id = ""
+        for item in running:
+            if not isinstance(item, (tuple, list)) or len(item) < 4:
+                continue
+            extra = item[3] if isinstance(item[3], dict) else {}
+            if extra.get("m3td_mobile_node_uuid") == session.node_uuid:
+                prompt_id = str(item[1] or "")
+                break
+        if prompt_id:
+            session.active_prompt_id = prompt_id
+        message = {
+            "type": "execution_status",
+            "status": "running",
+            "prompt_id": prompt_id or session.active_prompt_id,
+            "node": node_id,
+            "segment_index": payload.get("segment_index"),
+            "segment_count": payload.get("segment_count"),
+            "enabled_segment_index": payload.get("enabled_segment_index"),
+            "enabled_segment_count": payload.get("enabled_segment_count"),
+            "segment_status": str(payload.get("status") or "")[:32],
+        }
+        if payload.get("error"):
+            message["message"] = str(payload["error"])[:500]
+        session.execution_status = message
+        await _broadcast(session, message)
+
+
+def _route_segment_progress(payload: dict[str, Any]) -> None:
+    """Route worker-thread segment events to the matching mobile session."""
+    prompt_server = PromptServer.instance
+    loop = getattr(prompt_server, "loop", None)
+    if loop is None or loop.is_closed():
+        return
+
+    def schedule_delivery() -> None:
+        try:
+            loop.create_task(_deliver_segment_progress(dict(payload)))
+        except Exception:
+            log.exception("Unable to schedule mobile segment progress delivery")
+
+    try:
+        loop.call_soon_threadsafe(schedule_delivery)
+    except RuntimeError:
+        log.debug("ComfyUI event loop is stopping; dropping mobile segment progress")
 
 
 @PromptServer.instance.routes.post("/minimax_h3_timeline/mobile/pair/create")
