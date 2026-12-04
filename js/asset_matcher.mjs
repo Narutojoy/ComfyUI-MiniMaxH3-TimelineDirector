@@ -193,7 +193,29 @@ function semanticScore(referenceText, asset, kind) {
   let matchedWeight = 0;
   let coreHit = false;
   for (const entry of SEMANTIC_DICTIONARY) {
-    const escaped = entry.en.replace(/[.*+?^$()|[\]\\]/g, "\\
+    if (!new RegExp("(?:^| )" + entry.en + "(?:$| )", "i").test(source)) continue;
+    if (entry.group !== group) continue;
+    if (entry.en === "dormant" && /(?:^| )dormant form(?:$| )/i.test(source)) continue;
+    totalWeight += entry.weight;
+    const found = entry.zh.find(term => assetText.includes(normalizeMatchText(term)));
+    if (found) {
+      matchedWeight += entry.weight;
+      if (entry.weight >= 2) coreHit = true;
+      hits.push(entry.en + "→" + found);
+    }
+  }
+  if (!hits.length || !coreHit || totalWeight <= 0) return null;
+  const confidence = Math.min(0.96, matchedWeight / totalWeight * 0.82 + Math.min(hits.length, 2) * 0.08);
+  return {
+    score: Math.round(confidence * 100),
+    confidence,
+    term: hits.join("、"),
+    index: 0,
+    method: "semantic",
+    hitWords: hits
+  };
+}
+
 function translationScore(translatedText, asset) {
   const source = normalizeMatchText(translatedText).replace(/\s+/g, "");
   if (!source || !/[\u3400-\u9fff]/.test(source)) return null;
