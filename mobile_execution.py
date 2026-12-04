@@ -68,6 +68,7 @@ class _MobileSamplerProgressHandler(ProgressHandler):
         # Preseeded graph totals are authoritative; the first update callback
         # will move the progress bar. Avoid replacing a known total with 1
         # and producing a misleading initial percentage.
+        return
 
     def update_handler(self, node_id, value, max_value, state, prompt_id, image=None):
         _route_sampler_progress(prompt_id, node_id, value, max_value, "running")
