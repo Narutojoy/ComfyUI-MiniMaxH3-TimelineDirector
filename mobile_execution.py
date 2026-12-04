@@ -11,6 +11,7 @@ from typing import Any
 import asyncio
 from aiohttp import web
 import execution
+from comfy_execution.progress import ProgressHandler
 from server import PromptServer
 
 from .mobile_snapshot import _locks as _snapshot_locks, _snapshot_path
@@ -18,6 +19,94 @@ from .mobile_sync import _broadcast, _get_session, _lock, _sessions, _valid_stat
 
 log = logging.getLogger("MiniMaxH3TimelineDirector.MobileExecution")
 MAX_COMMAND_BYTES = 4096
+
+
+class _MobileSamplerProgressHandler(ProgressHandler):
+    """Forward native ComfyUI sampler progress to its owning mobile session."""
+
+    def __init__(self):
+        super().__init__("m3td_mobile_sampler")
+
+    def start_handler(self, node_id, state, prompt_id):
+        _route_sampler_progress(prompt_id, node_id, 0, state.get("max", 1), "running")
+
+    def update_handler(self, node_id, value, max_value, state, prompt_id, image=None):
+        _route_sampler_progress(prompt_id, node_id, value, max_value, "running")
+
+    def finish_handler(self, node_id, state, prompt_id):
+        _route_sampler_progress(prompt_id, node_id, state.get("max", 1), state.get("max", 1), "finished")
+
+
+def _deliver_sampler_progress(prompt_id: str, node_id: str, value: float, max_value: float, phase: str) -> None:
+    from .mobile_sync import _sessions
+
+    if not isinstance(prompt_id, str) or not prompt_id:
+        return
+    try:
+        value = float(value)
+        max_value = float(max_value)
+    except (TypeError, ValueError):
+        return
+    if not (max_value > 0):
+        return
+    percent = max(0, min(100, round(value / max_value * 100)))
+    for session in tuple(_sessions.values()):
+        if prompt_id not in session.prompt_ids:
+            continue
+        progress = {
+            "prompt_id": prompt_id,
+            "node": str(node_id)[:128],
+            "value": value,
+            "max": max_value,
+            "percent": percent,
+            "sampler_phase": phase,
+        }
+        session.sampler_progress = progress
+        message = dict(session.execution_status or {})
+        message.update({
+            "type": "execution_status",
+            "status": "running",
+            **progress,
+        })
+        session.execution_status = message
+        loop = getattr(PromptServer.instance, "loop", None)
+        if loop is not None and not loop.is_closed():
+            loop.create_task(_broadcast(session, message))
+
+
+def _route_sampler_progress(prompt_id: str, node_id: str, value: float, max_value: float, phase: str) -> None:
+    """Schedule worker-thread progress callbacks on ComfyUI's event loop."""
+    loop = getattr(PromptServer.instance, "loop", None)
+    if loop is None or loop.is_closed():
+        return
+
+    def deliver():
+        try:
+            loop.create_task(_deliver_sampler_progress(
+                str(prompt_id), str(node_id), value, max_value, phase
+            ))
+        except Exception:
+            log.exception("Unable to schedule mobile sampler progress delivery")
+
+    try:
+        loop.call_soon_threadsafe(deliver)
+    except RuntimeError:
+        log.debug("ComfyUI event loop is stopping; dropping mobile sampler progress")
+
+
+# execution.py imports add_progress_handler into its module namespace. Wrap that
+# registration point so our handler is added after the per-prompt registry reset
+# and alongside ComfyUI's WebUI handler, without editing ComfyUI core files.
+if not getattr(execution.add_progress_handler, "_m3td_mobile_wrapped", False):
+    _original_add_progress_handler = execution.add_progress_handler
+
+    def _add_progress_handler_with_mobile(handler):
+        _original_add_progress_handler(handler)
+        if getattr(handler, "name", "") == "webui":
+            _original_add_progress_handler(_MobileSamplerProgressHandler())
+
+    _add_progress_handler_with_mobile._m3td_mobile_wrapped = True
+    execution.add_progress_handler = _add_progress_handler_with_mobile
 
 
 async def _read_command(request: web.Request) -> dict[str, Any]:
