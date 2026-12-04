@@ -829,8 +829,8 @@ function renderMobileAssetMatchPanel(segment) {
   if (!matches.length) return `
     <section class="mobile-card">
       <div class="mobile-card-heading"><h3>素材匹配结果</h3><button type="button" class="mobile-secondary" id="close-mobile-asset-match">收起</button></div>
-      <p class="mobile-hint">没有匹配到现有素材。</p>
-      ${report.missing.length?`<div class="mobile-match-missing"><strong>未找到对应素材</strong>${report.missing.map(item=>`<div>⚠ ${escapeHTML(item.label)}：${escapeHTML(item.reason)}</div>`).join("")}</div>`:""}
+      <p class="mobile-hint">${statusSummary}。没有找到可直接添加的素材。</p>
+      ${report.missing.length?`<div class="mobile-match-missing"><strong>未找到对应素材</strong>${report.missing.map(item=>`<div>⚠ ${escapeHTML(item.label)} · ${escapeHTML(item.term || "")}：${escapeHTML(item.reason)}</div>`).join("")}</div>`:""}
       <p class="mobile-hint">可以给素材补充中英文匹配词后再试。</p>
     </section>`;
   return `
