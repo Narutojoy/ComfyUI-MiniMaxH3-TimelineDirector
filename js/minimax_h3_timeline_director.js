@@ -525,7 +525,7 @@ class TimelineDirectorUI {
     this.bindGenerationWidget();
     this.syncGenerationWidget();
     this.render();
-    void this.loadPersistentAssetAliases();
+    this.assetAliasesReady = this.loadPersistentAssetAliases();
     this.attachGlobalPointerHandlers();
     this.bindExternalFileDrop();
   }
@@ -1550,7 +1550,8 @@ class TimelineDirectorUI {
       this.bindAssetReorder(bin,"audios","audioOrderUpdated",group);
     }
     for(const aliasButton of this.root.querySelectorAll("[data-edit-asset-alias]")){
-      aliasButton.onclick=event=>{
+      aliasButton.onclick=async event=>{
+        await (this.assetAliasesReady||Promise.resolve());
         event.preventDefault();event.stopPropagation();
         const kind=aliasButton.dataset.assetKind,id=String(aliasButton.dataset.editAssetAlias),asset=this.state[kind]?.find(item=>String(item.id)===id);
         if(!asset)return;
