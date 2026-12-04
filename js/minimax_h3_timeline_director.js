@@ -543,7 +543,7 @@ class TimelineDirectorUI {
       let changed=false;
       for(const [kind,list] of [["images",this.state.images],["audios",this.state.audios]]){
         for(const asset of list||[]){
-          const key=kind+"|"+String(asset.file||"").replace(/\\\\/g,"/");
+          const key=kind+"|"+String(asset.file||"").replace(/\\/g,"/");
           if(Object.prototype.hasOwnProperty.call(payload.assets,key)&&asset.matchAliases!==payload.assets[key]){
             asset.matchAliases=payload.assets[key];changed=true;
           }
