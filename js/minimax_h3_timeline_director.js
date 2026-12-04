@@ -2,7 +2,7 @@ import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 import { createWindows, editWindow, minimumAlignedLength, nearestOverlap, applyGlobalOverlapFrames, setWindowContributionDuration } from "./segment_windows.mjs";
 import { attachMobilePairing } from "./mobile_desktop.mjs?v=20261204-08";
-import { buildAssetMatches } from "./asset_matcher.mjs?v=20261204-09";
+import { buildAssetMatchReport } from "./asset_matcher.mjs?v=20261204-12";
 
 const TIMELINE_NODE_NAMES = new Set(["MiniMaxH3TimelinePlanner", "MiniMaxH3TimelineDirector"]);
 const STYLE_ID = "m3td-style";
@@ -1808,7 +1808,7 @@ class TimelineDirectorUI {
     if(!segment)return;
     if(!String(segment.prompt||'').trim()){this.setStatus('当前分段还没有提示词，无法匹配素材');return;}
     this.assetMatchActiveIndex=index;
-    this.assetMatchResults=buildAssetMatches(segment.prompt,this.state.images,this.state.audios);
+    const report=buildAssetMatchReport(segment.prompt,this.state.images,this.state.audios);this.assetMatchResults=report.matches;this.assetMatchMissing=report.missing;
     this.renderAssetMatchPanel();
   }
 
@@ -1818,6 +1818,7 @@ class TimelineDirectorUI {
     const index=this.assetMatchActiveIndex,segment=this.state.segmentConfig.segments[index];
     if(!segment){panel.hidden=true;return;}
     const rows=this.assetMatchResults||[];
+    const missingHTML=(this.assetMatchMissing||[]).map(item=>`<p>⚠ ${esc(item.label)}：${esc(item.reason)}</p>`).join("");
     const renderRows=items=>items.map(({kind,asset,match})=>{
       const media=kind==='images'?`<img src="${esc(viewURL(asset.file))}" alt="">`:'<span class="m3td-match-audio">♫</span>';
       const category=kind==='images'?({character:'人物',props:'道具',scene:'场景'}[asset.group||'character']||'图片'):'参考音频';
@@ -1825,7 +1826,7 @@ class TimelineDirectorUI {
     }).join('');
     const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
     panel.hidden=false;
-    panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（勾选后加入）</span><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${rows.length?`<div class="m3td-match-list">${imageRows.length?renderRows(imageRows):''}${audioRows.length?renderRows(audioRows):''}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">不会覆盖当前分段已有素材；图片最多 9 个，音频最多 3 个。</span></div>`;
+    panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（按提示词出现顺序）</span><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${missingHTML?`<div class="m3td-match-missing"><strong>未找到对应素材</strong>${missingHTML}</div>`:""}${rows.length?`<div class="m3td-match-list">${imageRows.length?renderRows(imageRows):''}${audioRows.length?renderRows(audioRows):''}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">不会覆盖当前分段已有素材；图片最多 9 个，音频最多 3 个。</span></div>`;
     panel.querySelector('[data-match-close]').onclick=()=>{panel.hidden=true;};
     panel.querySelector('[data-match-add]')?.addEventListener('click',()=>{
       const current=this.state.segmentConfig.segments[index];if(!current)return;
