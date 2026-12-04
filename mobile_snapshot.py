@@ -184,6 +184,11 @@ async def mobile_snapshot_put(request: web.Request) -> web.Response:
             log.exception("Unable to persist workflow snapshot for %s", session.node_uuid)
             return web.json_response({"error": "snapshot_persist_failed"}, status=500)
 
+    async with _mobile_sync._lock:
+        if any(item is session for item in _mobile_sync._sessions.values()):
+            session.planner_node_id = planner_id or ""
+            session.snapshot_revision = next_revision
+
     await _mobile_sync._broadcast(session, {
         "type": "snapshot",
         "snapshot_revision": next_revision,
