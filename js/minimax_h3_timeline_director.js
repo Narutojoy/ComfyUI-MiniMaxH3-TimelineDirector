@@ -2302,6 +2302,7 @@ class TimelineDirectorUI {
         if(pending)clearTimeout(pending);
         const timer=setTimeout(()=>{
           this.segmentDurationParseTimers.delete(index);
+          if(!this.root.contains(input)||String(this.state.segmentConfig.segments[index]?.prompt||"")!==input.value)return;
           const seconds=extractDetailedDescriptionDuration(input.value);
           if(seconds===null)return;
           const durationInput=list.querySelector(`[data-segment-duration="${index}"]`);
