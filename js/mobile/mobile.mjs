@@ -200,7 +200,10 @@ async function dispatchNextMobileRun() {
       }),
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.message || result.error || ("提交工作流失败 HTTP " + response.status));
+    if (!response.ok) {
+      const detail = typeof result.error === "string" ? result.error : [result.error?.message, result.error?.details].filter(Boolean).join("：");
+      throw new Error(result.message || detail || ("提交工作流失败 HTTP " + response.status));
+    }
     if (result.prompt_id) activePromptId = result.prompt_id;
     workflowBusy = true;
     executionTerminal = false;
