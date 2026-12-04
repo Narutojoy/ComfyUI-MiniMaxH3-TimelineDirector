@@ -1570,7 +1570,23 @@ class TimelineDirectorUI {
         await (this.assetAliasesReady||Promise.resolve());
         const kind=aliasButton.dataset.assetKind,id=String(aliasButton.dataset.editAssetAlias),asset=this.state[kind]?.find(item=>String(item.id)===id);
         if(!asset)return;
-        const value=prompt("请输入匹配词，中文或英文均可，多个词用逗号分隔。\n例如：Xiao Jingheng, silver-haired man, delivery uniform",String(asset.matchAliases||""));
+        const value=await new Promise(resolve=>{
+          const overlay=document.createElement("div");
+          overlay.style.cssText="position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px;";
+          const panel=document.createElement("div");
+          panel.style.cssText="width:min(440px,100%);background:#17242d;border:1px solid #54717d;border-radius:10px;padding:16px;box-shadow:0 12px 40px rgba(0,0,0,.45);color:#eef6f8;font:13px sans-serif;";
+          const title=document.createElement("div");title.textContent="设置素材匹配词";title.style.cssText="font-size:15px;font-weight:700;margin-bottom:8px;";
+          const hint=document.createElement("div");hint.textContent="填写中文或英文关键词，多个词用逗号分隔。匹配词会用于提示词自动找素材。";hint.style.cssText="color:#b5c7ce;line-height:1.5;margin-bottom:10px;";
+          const input=document.createElement("textarea");input.value=String(asset.matchAliases||"");input.placeholder=String(asset.name||"素材名称")+"；例如：security captain, uniform, 保安队长";input.rows=4;input.style.cssText="box-sizing:border-box;width:100%;resize:vertical;background:#0e171d;color:#fff;border:1px solid #58717c;border-radius:6px;padding:9px;font:13px/1.5 sans-serif;";
+          const actions=document.createElement("div");actions.style.cssText="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;";
+          const cancel=document.createElement("button");cancel.type="button";cancel.textContent="取消";cancel.style.cssText="padding:7px 14px;border:1px solid #627782;border-radius:6px;background:#263943;color:#fff;cursor:pointer;";
+          const save=document.createElement("button");save.type="button";save.textContent="保存匹配词";save.style.cssText="padding:7px 14px;border:0;border-radius:6px;background:#4d9f9a;color:#071615;font-weight:700;cursor:pointer;";
+          const finish=result=>{overlay.remove();resolve(result);};
+          cancel.onclick=()=>finish(null);save.onclick=()=>finish(input.value);
+          overlay.addEventListener("click",event=>{if(event.target===overlay)finish(null);});
+          input.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key==="Enter")finish(input.value);if(event.key==="Escape")finish(null);});
+          actions.append(cancel,save);panel.append(title,hint,input,actions);overlay.append(panel);document.body.append(overlay);input.focus();
+        });
         if(value===null)return;
         asset.matchAliases=value.trim();this.sync();void this.persistAssetAliases().then(()=>this.setStatus("匹配词已保存到电脑端素材库")).catch(error=>this.setStatus("匹配词同步失败："+error.message));this.render();
       };
