@@ -160,31 +160,19 @@ async function requestWorkflowSave() {
   if (!sessionToken || pendingCommandId || workflowExportInFlight || mobileRunQueue.length || runDispatchInFlight) return;
   workflowExportInFlight = true;
   if (saveWorkflowButton) saveWorkflowButton.disabled = true;
-  setRunStatus("正在准备保存", "正在确认手机端最新修改已同步到 ComfyUI 服务端…");
+  setRunStatus("正在保存工作流", "正在同步手机端修改，并直接写入电脑 ComfyUI 的 workflows 目录…");
   try {
     await flushStateBeforeCommand();
-    const response = await fetch(API_ROOT + "/workflow/export", {
+    const response = await fetch(API_ROOT + "/workflow/save", {
+      method: "POST",
       headers: { Authorization: "Bearer " + sessionToken },
       cache: "no-store",
     });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || payload.message || ("导出工作流失败 HTTP " + response.status));
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload.ok) {
+      throw new Error(payload.error || payload.message || ("保存工作流失败 HTTP " + response.status));
     }
-    const blob = await response.blob();
-    if (!blob.size) throw new Error("服务器返回的工作流文件为空");
-    const filename = "MiniMax_H3_Timeline_Director_" +
-      new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".json";
-    const objectUrl = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = filename;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    setRunStatus("已导出工作流", "完整 ComfyUI 工作流已下载到手机；其中包含当前最新的分段、提示词和素材配置。");
+    setRunStatus("工作流已保存到电脑", "已写入 ComfyUI/user/default/" + payload.saved_to + "；手机不会下载文件。");
   } catch (error) {
     setRunStatus("保存失败", error.message);
   } finally {
