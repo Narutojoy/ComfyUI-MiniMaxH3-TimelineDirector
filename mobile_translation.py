@@ -273,7 +273,7 @@ async def translation_translate(request: web.Request) -> web.Response:
 
         provider_used = ""
         if pending:
-            texts = [item["identity"] + (("\\nContext: " + item["description"]) if item["description"] else "") for item in pending]
+            texts = [item["identity"] + (("\nContext: " + item["description"]) if item["description"] else "") for item in pending]
             timeout = aiohttp.ClientTimeout(total=25, connect=8)
             failures: list[str] = []
             async with aiohttp.ClientSession(timeout=timeout) as client:
