@@ -55,9 +55,15 @@ function editDistance(a, b) {
   return prev[b.length];
 }
 
+const GENERIC_MATCH_WORDS = new Set([
+  "voice", "reference", "audio", "picture", "image", "identity", "ref",
+  "the", "and", "for", "with", "from", "standing", "beside", "outside",
+  "inside", "male", "female", "character", "person", "3d", "cgi", "ue5"
+]);
+
 function fuzzyScore(referenceText, asset) {
   const normalizedReference = normalizeMatchText(referenceText);
-  const referenceWords = [...new Set(normalizedReference.split(" ").filter(word => word.length >= 3))];
+  const referenceWords = [...new Set(normalizedReference.split(" ").filter(word => word.length >= 3 && !GENERIC_MATCH_WORDS.has(word)))];
   let best = null;
   for (const rawTerm of termsFor(asset)) {
     const term = normalizeMatchText(rawTerm);
@@ -76,7 +82,7 @@ function fuzzyScore(referenceText, asset) {
       }
       continue;
     }
-    const candidateWords = [...new Set(term.split(" ").filter(word => word.length >= 3))];
+    const candidateWords = [...new Set(term.split(" ").filter(word => word.length >= 3 && !GENERIC_MATCH_WORDS.has(word)))];
     if (!candidateWords.length || !referenceWords.length) continue;
     const hits = [];
     for (const word of referenceWords) {
@@ -179,6 +185,7 @@ const SEMANTIC_DICTIONARY = [
   { en: "warehouse", zh: ["仓库"], weight: 3, group: "scene" },
   { en: "driving school", zh: ["驾校"], weight: 3, group: "scene" },
   { en: "school", zh: ["学校", "驾校"], weight: 2, group: "scene" },
+  { en: "owner", zh: ["老板", "店主", "餐厅老板", "饭店老板", "农家乐老板"], weight: 3, group: "character" },
   { en: "security", zh: ["保安", "安保", "保安人员"], weight: 3, group: "character" },
   { en: "captain", zh: ["队长", "保安队长", "主管"], weight: 2.5, group: "character" },
   { en: "guard", zh: ["保安", "门卫", "警卫"], weight: 3, group: "character" },
@@ -307,15 +314,15 @@ export function buildAssetMatchReport(prompt, images, audios, translations = {})
   for (const ref of references) {
     const pool = pools[ref.kind] || [];
     const identityText = ref.identity || "";
-    const referenceText = [ref.identity, ref.description].filter(Boolean).join(" ");
-    // Match the explicit identity first, but do not discard the description when
-    // the identity is an English label that has no direct asset alias.
+    // An explicit identity is authoritative. Do not let names mentioned only
+    // in the description (for example "beside Xiao Jingheng" or "Picture 5")
+    // steal this reference. Description fallback is allowed only when identity is absent.
+    const referenceText = identityText || ref.description || "";
     const exact = pool
       .map(item => {
-        const identityMatch = scoreOne(identityText, item.asset);
-        const descriptionMatch = identityMatch ? null : scoreOne(ref.description, item.asset);
-        const combinedMatch = identityMatch || descriptionMatch ? null : scoreOne(referenceText, item.asset);
-        return { ...item, match: identityMatch || descriptionMatch || combinedMatch };
+        const identityMatch = identityText ? scoreOne(identityText, item.asset) : null;
+        const descriptionMatch = identityText ? null : scoreOne(ref.description, item.asset);
+        return { ...item, match: identityMatch || descriptionMatch };
       })
       .filter(item => item.match)
       .sort((a, b) => b.match.score - a.match.score)[0];
@@ -325,13 +332,13 @@ export function buildAssetMatchReport(prompt, images, audios, translations = {})
       continue;
     }
 
-    const fuzzyInput = referenceText || identityText;
+    const fuzzyInput = identityText || ref.description || "";
     const fuzzyCandidates = pool
       .map(item => ({ ...item, match: fuzzyScore(fuzzyInput, item.asset) }))
       .filter(item => item.match && item.match.confidence >= (item.match.isCjk ? 0.30 : 0.38))
       .sort((a, b) => b.match.confidence - a.match.confidence);
     const semanticCandidates = pool
-      .map(item => ({ ...item, match: semanticScore(referenceText, item.asset, item.kind) }))
+      .map(item => ({ ...item, match: semanticScore(identityText || ref.description || "", item.asset, item.kind) }))
       .filter(item => item.match && item.match.confidence >= 0.28)
       .sort((a, b) => b.match.confidence - a.match.confidence);
     const translationRecord = translations && typeof translations === "object"
