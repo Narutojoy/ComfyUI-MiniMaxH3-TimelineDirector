@@ -1009,23 +1009,41 @@ function renderSegmentsPanel() {
     if(apply)apply.textContent="添加已选素材（"+mobileMatchSelection.size+"）";
   }));
   editorContent.querySelector("#apply-mobile-asset-matches")?.addEventListener("click",()=>{
-    let added=0,skipped=0;
+    const picked={images:[],audios:[]};
     for(const id of mobileMatchSelection){
       const image=images().find(item=>String(item.id)===id),audio=audios().find(item=>String(item.id)===id);
-      if(image){
-        segment.images=segment.images||[];
-        if(segment.images.some(value=>String(value)===id))continue;
-        if(segment.images.length>=9){skipped++;continue;}
-        segment.images.push(image.id);added++;
-      }else if(audio){
-        segment.audios=segment.audios||[];
-        if(segment.audios.some(value=>String(value)===id))continue;
-        if(segment.audios.length>=3){skipped++;continue;}
-        segment.audios.push(audio.id);added++;
+      if(image&&!picked.images.some(item=>String(item.id)===String(image.id)))picked.images.push(image);
+      else if(audio&&!picked.audios.some(item=>String(item.id)===String(audio.id)))picked.audios.push(audio);
+    }
+    if(!picked.images.length&&!picked.audios.length){feedback("请先勾选要添加的素材","warning");return;}
+    const replaceKinds=[];
+    if(picked.images.length&&(segment.images||[]).length)replaceKinds.push("images");
+    if(picked.audios.length&&(segment.audios||[]).length)replaceKinds.push("audios");
+    if(replaceKinds.length){
+      const details=replaceKinds.map(kind=>kind==="images"?"图片（当前 "+segment.images.length+" 项）":"音频（当前 "+segment.audios.length+" 项）").join("、");
+      const names=replaceKinds.map(kind=>kind==="images"?"图片":"音频").join("和");
+      if(!window.confirm("当前分段已有"+details+"。本次选择也包含对应类型素材。\n\n确认后将替换已有"+names+"，其他未选择的素材类型保持不变。是否继续？"))return;
+    }
+    let added=0,replaced=0,skipped=0;
+    for(const kind of ["images","audios"]){
+      if(!picked[kind].length)continue;
+      const limit=kind==="images"?9:3;
+      const chosen=picked[kind].slice(0,limit);
+      skipped+=Math.max(0,picked[kind].length-chosen.length);
+      if(replaceKinds.includes(kind)){
+        segment[kind]=chosen.map(item=>item.id);
+        replaced+=chosen.length;
+      }else{
+        segment[kind]=segment[kind]||[];
+        for(const item of chosen){
+          if(segment[kind].some(value=>String(value)===String(item.id)))continue;
+          if(segment[kind].length>=limit){skipped++;continue;}
+          segment[kind].push(item.id);added++;
+        }
       }
     }
     mobileMatchOpen=false;mobileMatchSelection.clear();scheduleSave();renderPanel();
-    feedback("已添加 "+added+" 项素材"+(skipped?"；"+skipped+" 项因引用数量达到上限未添加":""),"success");
+    feedback("已添加 "+added+" 项、替换 "+replaced+" 项素材"+(skipped?"；"+skipped+" 项因引用数量达到上限未处理":""),"success");
   });
   editorContent.querySelector("#apply-segment-count").addEventListener("click",()=>{
     const count=Math.max(1,Math.min(64,Math.floor(Number(editorContent.querySelector("#segment-count").value)||1)));
