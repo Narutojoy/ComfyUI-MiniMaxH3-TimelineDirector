@@ -67,7 +67,13 @@ function fuzzyScore(referenceText, asset) {
   let best = null;
   for (const rawTerm of termsFor(asset)) {
     const term = normalizeMatchText(rawTerm);
-    if (/[\u3400-\u9fff]/.test(normalizedReference) && /[\u3400-\u9fff]/.test(term)) {
+    const referenceHasCjk = /[\u3400-\u9fff]/.test(normalizedReference);
+    const termHasCjk = /[\u3400-\u9fff]/.test(term);
+    // Do not use edit-distance fuzzy matching across English and Chinese scripts.
+    // A fixed edit-distance fallback can otherwise make a long Chinese filename
+    // look like a 100% match for an unrelated English identity.
+    if (referenceHasCjk !== termHasCjk) continue;
+    if (referenceHasCjk && termHasCjk) {
       const shorter = normalizedReference.length <= term.length ? normalizedReference : term;
       const longer = normalizedReference.length > term.length ? normalizedReference : term;
       let confidence = longer.includes(shorter) ? shorter.length / longer.length : 0;
@@ -198,13 +204,30 @@ const SEMANTIC_DICTIONARY = [
   { en: "dialogue", zh: ["台词", "对白"], weight: 2, group: "audios" }
 ];
 
+function expectedAssetGroup(referenceText, kind) {
+  if (kind === "audios") return "audios";
+  const source = normalizeMatchText(referenceText);
+  if (!source) return null;
+  if (/(?:^| )(owner|captain|security|guard|chef|man|woman|male|female|person|character|driver|teacher|student|shopkeeper)(?:$| )/.test(source) || /老板|店主|厨师|队长|保安|警卫|男人|女人/.test(source)) return "character";
+  if (/(?:^| )(car|sedan|vehicle|phone|sword|ring|mirror|ruler|talisman|lamp|table|chair|washer|dryer|machine)(?:$| )/.test(source) || /汽车|轿车|手机|宝剑|戒指|灵镜|玄尺|护符|灯|洗衣机/.test(source)) return "props";
+  if (/(?:^| )(room|interior|exterior|street|road|school|restaurant|farmhouse|shop|store|warehouse|parking|office|entrance)(?:$| )/.test(source) || /室内|室外|外景|街道|道路|驾校|饭店|餐馆|农家乐|商店|仓库|办公室|入口/.test(source)) return "scene";
+  return null;
+}
+
+function normalizedAssetGroup(asset, kind) {
+  if (kind === "audios") return "audios";
+  const raw = String(asset?.group || "character").toLowerCase();
+  if (["scene", "environment", "location", "background"].includes(raw)) return "scene";
+  if (["props", "prop", "object"].includes(raw)) return "props";
+  return "character";
+}
+
 function semanticScore(referenceText, asset, kind) {
   const source = normalizeMatchText(referenceText);
   if (!source) return null;
   const assetText = normalizeMatchText(termsFor(asset).join(" "));
   if (!assetText) return null;
-  const rawGroup = String(asset.group || "character").toLowerCase();
-  const group = kind === "audios" ? "audios" : (["scene", "environment", "location", "background"].includes(rawGroup) ? "scene" : ["props", "prop", "object"].includes(rawGroup) ? "props" : "character");
+  const group = normalizedAssetGroup(asset, kind);
   const hits = [];
   let totalWeight = 0;
   let matchedWeight = 0;
@@ -312,8 +335,9 @@ export function buildAssetMatchReport(prompt, images, audios, translations = {})
     audios: (audios || []).filter(asset => (asset.audioGroup || "ref") === "ref").map(asset => ({ kind: "audios", asset }))
   };
   for (const ref of references) {
-    const pool = pools[ref.kind] || [];
     const identityText = ref.identity || "";
+    const expectedGroup = expectedAssetGroup(identityText || ref.description, ref.kind);
+    const pool = (pools[ref.kind] || []).filter(item => !expectedGroup || normalizedAssetGroup(item.asset, item.kind) === expectedGroup);
     // An explicit identity is authoritative. Do not let names mentioned only
     // in the description (for example "beside Xiao Jingheng" or "Picture 5")
     // steal this reference. Description fallback is allowed only when identity is absent.
