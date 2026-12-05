@@ -2029,16 +2029,46 @@ class TimelineDirectorUI {
     panel.querySelector('[data-match-add]')?.addEventListener('click',()=>{
       const current=this.state.segmentConfig.segments[index];if(!current)return;
       const selected=[...panel.querySelectorAll('[data-match-pick]:checked')];
-      let addedImages=0,addedAudios=0,skipped=0;
+      const picked={images:[],audios:[]};
       for(const input of selected){
-        const kind=input.dataset.matchKind,id=String(input.dataset.matchPick),assigned=current[kind];
-        if(assigned.some(value=>String(value)===id))continue;
+        const kind=input.dataset.matchKind,id=String(input.dataset.matchPick);
+        if((kind==='images'||kind==='audios')&&!picked[kind].includes(id))picked[kind].push(id);
+      }
+      if(!picked.images.length&&!picked.audios.length){this.setStatus('请先勾选要添加的素材。');return;}
+      const replaceKinds=[];
+      if(picked.images.length&&(current.images||[]).length)replaceKinds.push('images');
+      if(picked.audios.length&&(current.audios||[]).length)replaceKinds.push('audios');
+      if(replaceKinds.length){
+        const details=replaceKinds.map(kind=>kind==='images'?'图片（当前 '+current.images.length+' 个）':'音频（当前 '+current.audios.length+' 个）').join('、');
+        const names=replaceKinds.map(kind=>kind==='images'?'图片':'音频').join('和');
+        if(!window.confirm('当前分段已有'+details+'。本次选择也包含对应类型素材。\n\n确认后将替换已有'+names+'，其他未选择的素材类型保持不变。是否继续？'))return;
+      }
+      let addedImages=0,addedAudios=0,replacedImages=0,replacedAudios=0,skipped=0;
+      for(const kind of ['images','audios']){
+        if(!picked[kind].length)continue;
         const limit=kind==='images'?MAX_SEGMENT_IMAGES:MAX_SEGMENT_AUDIOS;
-        if(assigned.length>=limit){skipped++;continue;}
-        assigned.push(id);if(kind==='images')addedImages++;else addedAudios++;
+        const ids=picked[kind].slice(0,limit);
+        skipped+=Math.max(0,picked[kind].length-ids.length);
+        if(replaceKinds.includes(kind)){
+          current[kind]=ids;
+          if(kind==='images')replacedImages=ids.length;else replacedAudios=ids.length;
+        }else{
+          current[kind]=current[kind]||[];
+          for(const id of ids){
+            if(current[kind].some(value=>String(value)===id))continue;
+            if(current[kind].length>=limit){skipped++;continue;}
+            current[kind].push(id);
+            if(kind==='images')addedImages++;else addedAudios++;
+          }
+        }
       }
       panel.hidden=true;this.sync();this.render();
-      this.setStatus(`已添加图片 ${addedImages} 个、音频 ${addedAudios} 个${skipped?`；因数量上限跳过 ${skipped} 个`:''}`);
+      const summary=[];
+      if(replacedImages)summary.push('替换图片 '+replacedImages+' 个');
+      if(replacedAudios)summary.push('替换音频 '+replacedAudios+' 个');
+      if(addedImages)summary.push('添加图片 '+addedImages+' 个');
+      if(addedAudios)summary.push('添加音频 '+addedAudios+' 个');
+      this.setStatus('已'+(summary.join('、')||'处理素材')+(skipped?'；因数量上限跳过 '+skipped+' 个':''));
     });
   }
 
