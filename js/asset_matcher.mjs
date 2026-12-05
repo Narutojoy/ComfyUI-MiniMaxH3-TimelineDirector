@@ -166,6 +166,11 @@ const SEMANTIC_DICTIONARY = [
   { en: "ancient", zh: ["古", "古代", "古老"], weight: 0.5, group: "props" },
   { en: "dormant form", zh: ["未觉醒", "沉睡形态"], weight: 1, group: "props" },
   { en: "dormant", zh: ["未觉醒", "沉睡"], weight: 0.7, group: "props" },
+  { en: "food", zh: ["食物", "食品", "饭菜", "菜品", "菜肴", "食物组合"], weight: 3, group: "props" },
+  { en: "foods", zh: ["食物", "食品", "饭菜", "菜品", "菜肴", "食物组合"], weight: 3, group: "props" },
+  { en: "cups", zh: ["杯子", "茶杯", "杯具"], weight: 2, group: "props" },
+  { en: "dishes", zh: ["餐具", "菜肴", "菜品", "盘碟"], weight: 2, group: "props" },
+  { en: "tableware", zh: ["餐具", "杯具", "碗碟"], weight: 2, group: "props" },
   { en: "washer", zh: ["洗衣机"], weight: 3, group: "props" },
   { en: "dryer", zh: ["烘干机"], weight: 3, group: "props" },
   { en: "appliance", zh: ["家电", "电器"], weight: 2, group: "props" },
@@ -209,7 +214,8 @@ function expectedAssetGroup(referenceText, kind) {
   const source = normalizeMatchText(referenceText);
   if (!source) return null;
   if (/(?:^| )(owner|captain|security|guard|chef|man|woman|male|female|person|character|driver|teacher|student|shopkeeper)(?:$| )/.test(source) || /老板|店主|厨师|队长|保安|警卫|男人|女人/.test(source)) return "character";
-  if (/(?:^| )(car|sedan|vehicle|phone|sword|ring|mirror|ruler|talisman|lamp|table|chair|washer|dryer|machine)(?:$| )/.test(source) || /汽车|轿车|手机|宝剑|戒指|灵镜|玄尺|护符|灯|洗衣机/.test(source)) return "props";
+  // Specific object/food terms outrank broad setting words such as farmhouse.
+  if (/(?:^| )(food|foods|cup|cups|dish|dishes|tableware|bowl|plate|meal|car|sedan|vehicle|phone|sword|ring|mirror|ruler|talisman|lamp|table|chair|washer|dryer|machine)(?:$| )/.test(source) || /食物|食品|饭菜|菜品|菜肴|餐具|杯子|茶杯|杯具|碗|盘子|汽车|轿车|手机|宝剑|戒指|灵镜|玄尺|护符|灯|洗衣机/.test(source)) return "props";
   if (/(?:^| )(room|interior|exterior|street|road|school|restaurant|farmhouse|shop|store|warehouse|parking|office|entrance)(?:$| )/.test(source) || /室内|室外|外景|街道|道路|驾校|饭店|餐馆|农家乐|商店|仓库|办公室|入口/.test(source)) return "scene";
   return null;
 }
