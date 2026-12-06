@@ -1900,6 +1900,8 @@ class TimelineDirectorUI {
       const translatedReport=buildAssetMatchReport(promptText,this.state.images,this.state.audios,this.assetMatchTranslations);
       this.assetMatchResults=translatedReport.matches;
       this.assetMatchSuggestions=translatedReport.suggestions||[];
+      this.assetMatchSelection ||= new Set();
+      for(const item of this.assetMatchResults)this.assetMatchSelection.add(String(item.asset.id));
       this.assetMatchMissing=translatedReport.missing;
       this.assetMatchReferences=translatedReport.references||[];
       this.renderAssetMatchPanel();
@@ -1917,6 +1919,7 @@ class TimelineDirectorUI {
     this.assetMatchTranslations={};
     const promptText=String(segment.prompt||"");
     const report=buildAssetMatchReport(promptText,this.state.images,this.state.audios);this.assetMatchResults=report.matches;this.assetMatchSuggestions=report.suggestions||[];this.assetMatchMissing=report.missing;this.assetMatchReferences=report.references||[];
+    this.assetMatchSelection=new Set(this.assetMatchResults.map(item=>String(item.asset.id)));
     this.renderAssetMatchPanel();
     void this.translateMissingAssetReferences(report,promptText,index);
   }
@@ -1939,11 +1942,17 @@ class TimelineDirectorUI {
       const learnButton=(match.method==="fuzzy"||match.method==="semantic"||match.method==="translation")&&identity
         ? `<button type="button" class="m3td-btn" data-match-learn="${esc(asset.id)}" data-match-kind="${kind}" data-match-identity="${esc(identity)}" ${remembered?"disabled":""}>${remembered?"已记住 ✓":"确认对应关系并记住"}</button>`
         : "";
-      return `<div class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}">${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="translation"?"云端翻译候选 "+Math.round(match.confidence*100)+"% · ":match.method==="semantic"?"词义候选 "+Math.round(match.confidence*100)+"% · 命中：":match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small>${learnButton}</span></div>`;
+      const checked=this.assetMatchSelection?.has(String(asset.id))?"checked":"";
+      return `<div class="m3td-match-item"><input type="checkbox" data-match-pick="${esc(asset.id)}" data-match-kind="${kind}" ${checked}>${media}<span class="m3td-match-info"><strong>${esc(asset.name)}</strong><small>${esc(reference?.label || category)} · ${match.method==="translation"?"云端翻译候选 "+Math.round(match.confidence*100)+"% · ":match.method==="semantic"?"词义候选 "+Math.round(match.confidence*100)+"% · 命中：":match.method==="fuzzy"?"疑似匹配 "+Math.round(match.confidence*100)+"% · ":"精确匹配 · "}候选词：${esc(match.term)}</small>${learnButton}</span></div>`;
     }).join('');
     const imageRows=rows.filter(item=>item.kind==='images'),audioRows=rows.filter(item=>item.kind==='audios');
     panel.hidden=false;
     panel.innerHTML=`<div class="m3td-match-head"><span>提示词素材推荐 · 第 ${index+1} 段（按提示词出现顺序）</span><small>${esc(statusSummary)}</small><button type="button" class="m3td-btn" data-translation-settings>云端翻译配置</button><button type="button" class="m3td-btn" data-match-close>关闭</button></div>${missingHTML?`<div class="m3td-match-missing"><strong>未找到对应素材</strong>${missingHTML}</div>`:""}${rows.length?`<div class="m3td-match-list">${renderRows(rows)}</div>`:'<p>没有找到匹配项。请给素材设置中英文匹配词后再试。</p>'}<div class="m3td-match-actions"><button type="button" class="m3td-btn" data-match-add ${rows.length?'':'disabled'}>加入已选素材</button><span class="m3td-segment-note">如当前段已有同类素材，会先询问是否替换；图片最多 9 个，音频最多 3 个。</span></div>`;
+    panel.querySelectorAll("[data-match-pick]").forEach(input=>input.addEventListener("change",()=>{
+      this.assetMatchSelection ||= new Set();
+      const id=String(input.dataset.matchPick);
+      if(input.checked)this.assetMatchSelection.add(id);else this.assetMatchSelection.delete(id);
+    }));
     panel.querySelector('[data-match-close]').onclick=()=>{panel.hidden=true;};
     panel.querySelector('[data-translation-settings]')?.addEventListener("click", async () => {
       let box=panel.querySelector("[data-translation-settings-panel]");
